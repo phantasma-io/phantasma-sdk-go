@@ -107,17 +107,22 @@ func normalizeContext(ctx context.Context) context.Context {
 	return ctx
 }
 
+// checkError turns a JSON-RPC exchange into one error. A node that refuses a request often answers
+// with an HTTP error status AND a JSON-RPC error body - the node reports a token or a name it
+// cannot find that way - and the body is the answer: it is returned as the typed *jsonrpc.RPCError
+// so a caller can tell the node's refusal (errors.As) from a transport failure, instead of being
+// handed the HTTP status with the reason buried in prose.
 func checkError(result *jsonrpc.RPCResponse, err error) error {
+	if result != nil && result.Error != nil {
+		return result.Error
+	}
+
 	if err != nil {
 		return err
 	}
 
 	if result == nil {
 		return errors.New("rpc response missing")
-	}
-
-	if result.Error != nil {
-		return errors.New(result.Error.Message)
 	}
 
 	return nil
