@@ -145,6 +145,28 @@ Address helpers:
 - `GetNFTAddress`
 - `UnpackNFTInstanceID`
 
+## Fee Planning
+
+Fee planning computes the gas offer and storage ceiling of a message from the message itself and the
+chain's gas config; see the README section "Fee planning: build, plan, sign, send" for the flow.
+
+- `PlanFees(msg, &config, FeePlanOptions{})` recognises the operation, reads every message fact out of
+  the message (counts, sizes, token ids, an NFT-address recipient, the token flags and metadata keys
+  of a creation) and prices it; `FeePlan.Apply(msg)` writes the plan into a copy of the message.
+- `FeePlanOptions` carry the chain-state facts the message does not (`RecipientHoldsToken`,
+  `Int64Balances`, `TokenBurnedBefore`, `SupplyRowExists`, `UniqueSeries`, `RomWithoutMetaID`,
+  `SeriesWithoutMetaID`); the zero value of each is the costlier reading. `Infusions` - what a burned
+  NFT holds - has no costlier reading and is required to plan a burn here; the RPC client's planner
+  reads it from the chain. `WitnessCount` is required for the witness-array types.
+- `EstimateNativeFee(kind, &config, NativeFeeParams{})` is the calculator underneath, for callers that
+  hold sizes rather than a message; `NativeFeeKind` lists the modelled operations.
+- `RequiredWitnesses(msg)` and `EnvelopeBytes(msg, witnessCount)` size the signed envelope without a key.
+- `TxSigner`, `KeyPairSigner`, `KeyPairSigners`, `SignTxMsgWith`: multi-witness signing through any
+  signer; `PlanAndSignWithKeys` and the `Build...TxAndSign` helpers plan and sign in one step.
+- `TxLimits`, `DefaultTxExpiry`, `DefaultExpiry`, `ExpiryWithin`: the limits a builder writes.
+- `SummarizeFeePlan` / `SummarizeFeePlanWithDecimals`: a plan in KCAL and SOUL for display.
+- `IsNFTAddress`, `UnpackNFTAddress`: the NFT-derived address form the planner reads recipients by.
+
 ## Example
 
 ```go

@@ -40,6 +40,7 @@ func wallet() {
 				"send tokens",
 				"staking",
 				"list last 10 transactions",
+				"plan a Carbon transfer fee (read-only)",
 				"go back"})
 
 		switch menuIndex {
@@ -56,6 +57,8 @@ func wallet() {
 		case 6:
 			listLast10Transactions()
 		case 7:
+			planCarbonTransferFee(PromptStringInput("Enter destination address: "))
+		case 8:
 			goBack = true
 		}
 	}

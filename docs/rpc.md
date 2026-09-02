@@ -59,6 +59,22 @@ Carbon token/series id filters are numeric (`uint64` for token ids, `uint32` for
 `GetAccounts` accepts `ctx` followed by variadic addresses and `GetNFTs` accepts `ctx` followed by slices, then joins them for the wire call. Use `GetAccountsText` or `GetNFTsText` only when you already have the comma-separated RPC string. `WriteArchive` accepts raw bytes; use `WriteArchiveBase64` only when the block is already encoded.
 Address-type variants accept `rpc.AddressTypePhantasma` or `rpc.AddressTypeCarbon` for RPC calls where C# exposes explicit Phantasma-vs-Carbon address interpretation.
 
+## Fee Planning And Sending
+
+- `client.Fees()` is the chain's fee planner: `Plan(ctx, msg, PlanRequestOptions{})`, `Config(ctx,
+  refresh)`, `ChainParams(ctx, refresh)` (expiry window, block rate, gas model), `Invalidate()`,
+  `PlanWith(&config, msg, options)`. It caches the gas config for a minute and refuses a config whose
+  byte price this SDK does not implement.
+- `client.SendTransaction(ctx, msg, signers, SendTransactionOptions{})` plans an unplanned message,
+  pre-flights a token creation, signs through every `carbon.TxSigner` and broadcasts; it returns the
+  transaction hash. `*PreflightError` is the refusal of a symbol that is taken or could not be checked.
+- `PreflightTransaction(ctx, client, msg)` reports the verdict (`PreflightTaken`, `PreflightFree`,
+  `PreflightUnknown`, `PreflightNotApplicable`) for callers who decide for themselves.
+- `client.InfusedAssets(ctx, tokenID, instanceID)` reads what an NFT holds at its own address, in the
+  form the planner prices a burn's returns with.
+- `GasConfigResult.ToGasConfig()` and `EstimateTransactionResult.ToFeeQuote()` convert the node's
+  answers into the calculator's `carbon.GasConfig` and `carbon.FeeQuote`.
+
 ## VM Values In Metadata And Properties
 
 `TokenPropertyResult.Value` is a `response.VMValue`: a scalar, an array, or a struct, exactly as the

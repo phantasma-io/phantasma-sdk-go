@@ -131,6 +131,75 @@ fmt.Println("Carbon tx hash:", txHash)
 See `docs/carbon.md` for the package-level API map.
 Carbon `Build...` helpers return validation errors for user input; `MustBuild...` variants are available only when panic-on-invalid-input is intentional.
 
+## Fee planning: build, plan, sign, send
+
+Under gas model v2 every byte a transaction puts in the block is billed and every new storage row is
+escrowed, so the fee of a native operation is a function of the message and the chain's prices - and
+the SDK computes it from the message. Builders carry no prices: a message built without a `MaxGas` has
+a zero offer, which marks it as unplanned and refuses to sign. The steps are:
+
+1. **Build** the message with a builder (`carbon.BuildTransferFungibleTx`, `carbon.BuildCreateTokenTx`,
+   `carbon.BuildMintPhantasmaNonFungibleTx`, ...). The builders write only the limits you pass
+   (`carbon.TxLimits`).
+2. **Plan** it against the chain: `client.Fees().Plan(ctx, msg, rpc.PlanRequestOptions{})` reads the
+   chain's gas config through the client (cached for a minute), recognises the operation and prices it.
+   For every operation the SDK models the bill is exact for the facts it was given; a chain-state fact
+   the message does not carry - whether the recipient already holds the token, whether the series is
+   unique - defaults to the reading that costs more, so an unstated plan is an upper bound the
+   settlement can only undercut, and the unused part of the offer is refunded. State what you know in
+   `PlanRequestOptions` to get the exact quote. A burn of an NFT is planned for what the NFT holds:
+   the client reads the NFT's address for you; the pure `carbon.PlanFees` demands the list instead.
+3. **Sign** with every witness the message needs: `carbon.SignTxMsg(planned, keys...)` for in-memory
+   keys, `carbon.SignTxMsgWith(ctx, planned, signers...)` for a `carbon.TxSigner` such as a hardware
+   wallet. A gas-payer transfer takes the payer's and the owner's keys; the SDK puts them in the order
+   the chain reads.
+4. **Send** the envelope with `client.SendCarbonTransaction(ctx, hex)`.
+
+`client.SendTransaction(ctx, msg, signers, rpc.SendTransactionOptions{})` does all four in one step,
+plus a pre-flight: a token creation pays its policy fee before the chain looks at the symbol, so the
+client asks whether the symbol is taken and refuses to send unless the chain answered that it is free.
+`rpc.PreflightTransaction` reports that verdict to callers who want to decide for themselves.
+
+```go
+owner := carbon.MustBytes32FromPublicKey(keyPair.PublicKey())
+msg := carbon.BuildTransferFungibleTx(carbon.TransferFungibleParams{
+    From:    owner,
+    To:      receiver,
+    TokenID: 1, // KCAL
+    Amount:  100_000_000,
+})
+
+plan, err := client.Fees().Plan(ctx, msg, rpc.PlanRequestOptions{})
+if err != nil {
+    log.Fatal(err)
+}
+summary := carbon.SummarizeFeePlan(plan)
+fmt.Printf("gas %s KCAL, storage deposit up to %s SOUL\n", summary.GasBill, summary.StorageCeiling)
+
+// The wallet shows the summary and asks; then:
+hash, err := client.SendTransaction(ctx, msg, carbon.KeyPairSigners(keyPair), rpc.SendTransactionOptions{})
+if err != nil {
+    log.Fatal(err)
+}
+```
+
+Notes:
+
+- `carbon.SummarizeFeePlan` renders a plan in KCAL and SOUL; `plan.Apply(msg)` returns the message
+  with the plan written in when you sign yourself.
+- A message keeps a default lifetime of 45 seconds. When a person sits between building and signing,
+  set `TxLimits.Expiry` from the chain's own window: `carbon.ExpiryWithin(params.ExpiryWindow, 0)`
+  with `params, _ := client.Fees().ChainParams(ctx, false)`.
+- Calls whose witness set the caller chooses (token creation, series creation, Phantasma mints, name
+  registration) need `WitnessCount` in the plan options; `SendTransaction` and the `Build...TxAndSign`
+  helpers fill it in from the signers they are given.
+- Scripts and calls the SDK does not model are planned as a budget (`NativeFeeScript`), not a
+  formula; the node's `EstimateTransaction` gives their exact bill.
+- A node that refuses a request with an HTTP error and a JSON-RPC body surfaces the body as a
+  `*jsonrpc.RPCError`, so `errors.As` tells the node's refusal from a transport failure.
+
+The `examples` application has a read-only "plan a Carbon transfer fee" entry in its wallet menu.
+
 ## Carbon RPC wrappers
 
 The RPC client now exposes the Carbon endpoints used by the current C#/TS SDKs. Important additions include:
