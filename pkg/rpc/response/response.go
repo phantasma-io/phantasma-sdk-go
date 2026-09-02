@@ -370,9 +370,10 @@ type GasConfigDataResult struct {
 }
 
 // ToGasConfig converts the getGasConfig JSON response to the wire-format carbon.GasConfig
-// consumed by the Tier-1 fee estimator (carbon.EstimateNativeFee). It fails on malformed
-// numeric strings and on a v2 response missing tail fields: estimating fees from silently
-// zeroed v2 prices would produce rejected transactions.
+// consumed by the fee calculator (carbon.EstimateNativeFee, carbon.PlanFees). It fails on malformed
+// numeric strings, on a v2 response missing tail fields, and on a byte price this SDK does not
+// implement: estimating fees from silently zeroed or silently stale v2 prices would produce rejected
+// transactions.
 func (g *GasConfigResult) ToGasConfig() (carbon.GasConfig, error) {
 	if g.GasConfig == nil {
 		return carbon.GasConfig{}, fmt.Errorf("getGasConfig response has no gasConfig section")
@@ -432,6 +433,14 @@ func (g *GasConfigResult) ToGasConfig() (carbon.GasConfig, error) {
 		if err == nil {
 			config.GasProducerRatioShift = *c.GasProducerRatioShift
 			config.GasDappRatioShift = *c.GasDappRatioShift
+		}
+		// The v2 byte price is a versioned consensus constant rather than a config field, so the
+		// calculator holds it as a constant - but the node reports it in this very response. A node
+		// quoting a different price is running a gas model this SDK does not implement, and every
+		// offer it computed would be wrong on the largest term of the bill. Say so instead of
+		// quietly under-offering every transaction until someone notices.
+		if err == nil && g.UnitsPerBlockDataByte != nil && *g.UnitsPerBlockDataByte != carbon.GasModelV2UnitsPerBlockDataByte {
+			err = fmt.Errorf("this node prices block data at %d gas units per byte, this SDK implements %d: upgrade the SDK", *g.UnitsPerBlockDataByte, carbon.GasModelV2UnitsPerBlockDataByte)
 		}
 	}
 	if err != nil {

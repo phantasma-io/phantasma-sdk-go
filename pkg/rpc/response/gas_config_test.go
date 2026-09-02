@@ -154,3 +154,26 @@ func TestGasConfigResultMissingSectionFails(t *testing.T) {
 		t.Fatal("missing gasConfig section must fail")
 	}
 }
+
+// The v2 byte price is a versioned constant the calculator holds; a node reporting another price runs
+// a gas model this SDK does not implement, and every offer computed from its config would be short
+// on the largest term of the bill. The conversion refuses instead.
+func TestGasConfigResultRefusesABytePriceTheSDKDoesNotImplement(t *testing.T) {
+	broken := strings.Replace(gasConfigV2JSON, `"unitsPerBlockDataByte": 25,`, `"unitsPerBlockDataByte": 26,`, 1)
+	var result GasConfigResult
+	if err := json.Unmarshal([]byte(broken), &result); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if _, err := result.ToGasConfig(); err == nil || !strings.Contains(err.Error(), "upgrade the SDK") {
+		t.Fatalf("expected a byte-price error, got %v", err)
+	}
+	// A response without the field (an older node) converts as before.
+	silent := strings.Replace(gasConfigV2JSON, `"unitsPerBlockDataByte": 25,`, ``, 1)
+	var older GasConfigResult
+	if err := json.Unmarshal([]byte(silent), &older); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if _, err := older.ToGasConfig(); err != nil {
+		t.Fatalf("ToGasConfig without the byte price: %v", err)
+	}
+}

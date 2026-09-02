@@ -45,19 +45,27 @@ func (s KeyPairSigner) SignMessage(_ context.Context, message []byte) ([]byte, e
 	return ed25519.Sign(ed25519.PrivateKey(privateKey), message), nil
 }
 
+// KeyPairSigners wraps in-memory key pairs as TxSigners, one per witness, for the signing and
+// sending functions that take signers.
+func KeyPairSigners(keys ...cryptography.KeyPair) []TxSigner {
+	signers := make([]TxSigner, len(keys))
+	for i, key := range keys {
+		signers[i] = KeyPairSigner{Keys: key}
+	}
+	return signers
+}
+
 // SignTxMsg signs a message with in-memory keys, one per witness the message needs. It works for
 // every transaction type: a native transfer takes the sender's key, a gas-payer transfer takes the
 // gas payer's and the owner's keys in any order, a Call takes the keys of every witness the
 // contract will check, in the order they are to appear.
 func SignTxMsg(msg TxMsg, keys ...cryptography.KeyPair) (SignedTxMsg, error) {
-	signers := make([]TxSigner, len(keys))
-	for i, key := range keys {
+	for _, key := range keys {
 		if key == nil {
 			return SignedTxMsg{}, fmt.Errorf("key pair is required")
 		}
-		signers[i] = KeyPairSigner{Keys: key}
 	}
-	return SignTxMsgWith(context.Background(), msg, signers...)
+	return SignTxMsgWith(context.Background(), msg, KeyPairSigners(keys...)...)
 }
 
 // SignAndSerializeTxMsg signs msg and returns the serialized signed transaction bytes.

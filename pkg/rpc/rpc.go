@@ -22,9 +22,19 @@ import (
 // ApiKeyHeader is the HTTP header carrying the API key on each request.
 const ApiKeyHeader = "X-Api-Key"
 
-// PhantasmaRPC is a JSON-RPC client for Phantasma node endpoints.
+// PhantasmaRPC is a JSON-RPC client for Phantasma node endpoints. Create one with NewRPC or
+// NewRPCWithApiKey; it is safe to copy and to use concurrently, and every copy shares the same fee
+// planner (Fees).
 type PhantasmaRPC struct {
 	client jsonrpc.RPCClient
+	fees   *FeePlanner
+}
+
+// newPhantasmaRPC wires a client with the fee planner that reads this chain's prices through it.
+func newPhantasmaRPC(client jsonrpc.RPCClient) PhantasmaRPC {
+	rpc := PhantasmaRPC{client: client}
+	rpc.fees = NewFeePlanner(rpc, FeePlannerOptions{})
+	return rpc
 }
 
 // AddressType selects how RPC should interpret address text.
@@ -77,10 +87,7 @@ func NewRPCTestnet() PhantasmaRPC {
 
 // NewRPC returns an RPC client for endpoint.
 func NewRPC(endpoint string) PhantasmaRPC {
-	rpc := PhantasmaRPC{
-		client: jsonrpc.NewClient(endpoint),
-	}
-	return rpc
+	return newPhantasmaRPC(jsonrpc.NewClient(endpoint))
 }
 
 // NewRPCWithApiKey returns an RPC client for endpoint that sends apiKey in the X-Api-Key header on
@@ -90,9 +97,7 @@ func NewRPCWithApiKey(endpoint, apiKey string) PhantasmaRPC {
 	if apiKey != "" {
 		opts.CustomHeaders = map[string]string{ApiKeyHeader: apiKey}
 	}
-	return PhantasmaRPC{
-		client: jsonrpc.NewClientWithOpts(endpoint, opts),
-	}
+	return newPhantasmaRPC(jsonrpc.NewClientWithOpts(endpoint, opts))
 }
 
 // Call performs a low-level JSON-RPC call with caller-supplied context.
