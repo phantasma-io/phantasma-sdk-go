@@ -588,6 +588,29 @@ func GetNFTAddress(carbonTokenID uint64, instanceID uint64) Bytes32 {
 	return address
 }
 
+// UnpackNFTAddress splits a Carbon NFT address into the token id and instance id it was derived
+// from. It does not check the address form; see IsNFTAddress.
+func UnpackNFTAddress(address Bytes32) (carbonTokenID uint64, instanceID uint64) {
+	return uint64LE(address[16:24]), uint64LE(address[24:32])
+}
+
+// IsNFTAddress reports whether a 32-byte address is an NFT-derived address - the address every
+// minted instance owns, which assets are sent to when they are infused into that NFT. The form is
+// syntactic, the same test the chain applies: fifteen zero bytes, a 0x01 marker, then a nonzero
+// token id and a nonzero instance id. PlanFees uses it to price the recipient's owner lookup.
+func IsNFTAddress(address Bytes32) bool {
+	if address[15] != 1 {
+		return false
+	}
+	for i := 0; i < 15; i++ {
+		if address[i] != 0 {
+			return false
+		}
+	}
+	tokenID, instanceID := UnpackNFTAddress(address)
+	return tokenID != 0 && instanceID != 0
+}
+
 // UnpackNFTInstanceID splits a Carbon instance id into series id and mint number.
 func UnpackNFTInstanceID(instanceID uint64) (seriesID uint32, mintNumber uint32) {
 	return uint32(instanceID & 0xffffffff), uint32((instanceID >> 32) & 0xffffffff)
@@ -753,6 +776,14 @@ func parseCarbonResult[T any](resultHex string, read func(*Reader) (T, error)) (
 	}
 	r.AssertEOF()
 	return out, nil
+}
+
+func uint64LE(src []byte) uint64 {
+	var value uint64
+	for i := 0; i < 8; i++ {
+		value |= uint64(src[i]) << (8 * i)
+	}
+	return value
 }
 
 func putUint64LE(dst []byte, value uint64) {

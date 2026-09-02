@@ -10,11 +10,6 @@ import (
 	"time"
 )
 
-const (
-	// StandardMetaID is the reserved Carbon metadata field for Phantasma IDs.
-	StandardMetaID = "_i"
-)
-
 var (
 	standardSeriesFields = []VMNamedVariableSchema{
 		MustVMNamedVariableSchema(StandardMetaID, VMTypeInt256),
