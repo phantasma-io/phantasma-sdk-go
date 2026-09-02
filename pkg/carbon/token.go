@@ -189,204 +189,11 @@ func (s *TokenSchemas) ReadCarbon(r *Reader) {
 	s.RAM.ReadCarbon(r)
 }
 
-// FeeOptions controls base transaction gas calculation.
-type FeeOptions struct {
-	GasFeeBase    uint64
-	FeeMultiplier uint64
-}
-
-// NewFeeOptions returns explicit gas fee options.
-func NewFeeOptions(gasFeeBase, feeMultiplier uint64) FeeOptions {
-	return FeeOptions{GasFeeBase: gasFeeBase, FeeMultiplier: feeMultiplier}
-}
-
-// DefaultFeeOptions returns SDK default gas fee options.
-func DefaultFeeOptions() FeeOptions {
-	return NewFeeOptions(10_000, 1_000)
-}
-
-// CalculateMaxGas calculates max gas using defaults for zero-valued fields.
-func (f FeeOptions) CalculateMaxGas() uint64 {
-	f = f.withDefaults()
-	return f.GasFeeBase * f.FeeMultiplier
-}
-
-// CalculateMaxGasForCount calculates max gas for count-sensitive transactions.
-func (f FeeOptions) CalculateMaxGasForCount(count uint64) (uint64, error) {
-	f = f.withDefaults()
-	return multiplyGasForCount(f.GasFeeBase, f.FeeMultiplier, count, "FeeOptions.CalculateMaxGasForCount")
-}
-
-func (f FeeOptions) withDefaults() FeeOptions {
-	defaults := DefaultFeeOptions()
-	if f.GasFeeBase == 0 {
-		f.GasFeeBase = defaults.GasFeeBase
-	}
-	if f.FeeMultiplier == 0 {
-		f.FeeMultiplier = defaults.FeeMultiplier
-	}
-	return f
-}
-
-// CreateTokenFeeOptions controls gas calculation for create-token transactions.
-type CreateTokenFeeOptions struct {
-	GasFeeBase              uint64
-	FeeMultiplier           uint64
-	GasFeeCreateTokenBase   uint64
-	GasFeeCreateTokenSymbol uint64
-}
-
-// NewCreateTokenFeeOptions returns explicit create-token gas fee options.
-func NewCreateTokenFeeOptions(gasFeeBase, feeMultiplier, createTokenBase, createTokenSymbol uint64) CreateTokenFeeOptions {
-	return CreateTokenFeeOptions{
-		GasFeeBase:              gasFeeBase,
-		FeeMultiplier:           feeMultiplier,
-		GasFeeCreateTokenBase:   createTokenBase,
-		GasFeeCreateTokenSymbol: createTokenSymbol,
-	}
-}
-
-// DefaultCreateTokenFeeOptions returns SDK default create-token fee options.
-func DefaultCreateTokenFeeOptions() CreateTokenFeeOptions {
-	return NewCreateTokenFeeOptions(10_000, 10_000, 10_000_000_000, 10_000_000_000)
-}
-
-// CalculateMaxGas calculates create-token max gas using defaults for zero-valued fields.
-func (f CreateTokenFeeOptions) CalculateMaxGas(symbol SmallString) uint64 {
-	f = f.withDefaults()
-	shift := len(symbol.Bytes()) - 1
-	if shift < 0 {
-		shift = 0
-	}
-	symbolPart := f.GasFeeCreateTokenSymbol
-	if shift < 64 {
-		symbolPart >>= shift
-	} else {
-		symbolPart = 0
-	}
-	return (f.GasFeeBase + f.GasFeeCreateTokenBase + symbolPart) * f.FeeMultiplier
-}
-
-func (f CreateTokenFeeOptions) withDefaults() CreateTokenFeeOptions {
-	defaults := DefaultCreateTokenFeeOptions()
-	if f.GasFeeBase == 0 {
-		f.GasFeeBase = defaults.GasFeeBase
-	}
-	if f.FeeMultiplier == 0 {
-		f.FeeMultiplier = defaults.FeeMultiplier
-	}
-	if f.GasFeeCreateTokenBase == 0 {
-		f.GasFeeCreateTokenBase = defaults.GasFeeCreateTokenBase
-	}
-	if f.GasFeeCreateTokenSymbol == 0 {
-		f.GasFeeCreateTokenSymbol = defaults.GasFeeCreateTokenSymbol
-	}
-	return f
-}
-
-// CreateSeriesFeeOptions controls gas calculation for create-series transactions.
-type CreateSeriesFeeOptions struct {
-	GasFeeBase             uint64
-	FeeMultiplier          uint64
-	GasFeeCreateSeriesBase uint64
-}
-
-// NewCreateSeriesFeeOptions returns explicit create-series gas fee options.
-func NewCreateSeriesFeeOptions(gasFeeBase, feeMultiplier, createSeriesBase uint64) CreateSeriesFeeOptions {
-	return CreateSeriesFeeOptions{
-		GasFeeBase:             gasFeeBase,
-		FeeMultiplier:          feeMultiplier,
-		GasFeeCreateSeriesBase: createSeriesBase,
-	}
-}
-
-// DefaultCreateSeriesFeeOptions returns SDK default create-series fee options.
-func DefaultCreateSeriesFeeOptions() CreateSeriesFeeOptions {
-	return NewCreateSeriesFeeOptions(10_000, 10_000, 2_500_000_000)
-}
-
-// CalculateMaxGas calculates create-series max gas using defaults for zero-valued fields.
-func (f CreateSeriesFeeOptions) CalculateMaxGas() uint64 {
-	f = f.withDefaults()
-	return (f.GasFeeBase + f.GasFeeCreateSeriesBase) * f.FeeMultiplier
-}
-
-func (f CreateSeriesFeeOptions) withDefaults() CreateSeriesFeeOptions {
-	defaults := DefaultCreateSeriesFeeOptions()
-	if f.GasFeeBase == 0 {
-		f.GasFeeBase = defaults.GasFeeBase
-	}
-	if f.FeeMultiplier == 0 {
-		f.FeeMultiplier = defaults.FeeMultiplier
-	}
-	if f.GasFeeCreateSeriesBase == 0 {
-		f.GasFeeCreateSeriesBase = defaults.GasFeeCreateSeriesBase
-	}
-	return f
-}
-
-// MintNFTFeeOptions controls gas calculation for NFT mint transactions.
-type MintNFTFeeOptions struct {
-	GasFeeBase    uint64
-	FeeMultiplier uint64
-}
-
-// NewMintNFTFeeOptions returns explicit NFT mint gas fee options.
-func NewMintNFTFeeOptions(gasFeeBase, feeMultiplier uint64) MintNFTFeeOptions {
-	return MintNFTFeeOptions{GasFeeBase: gasFeeBase, FeeMultiplier: feeMultiplier}
-}
-
-// DefaultMintNFTFeeOptions returns SDK default NFT mint fee options.
-func DefaultMintNFTFeeOptions() MintNFTFeeOptions {
-	defaults := DefaultFeeOptions()
-	return NewMintNFTFeeOptions(defaults.GasFeeBase, defaults.FeeMultiplier)
-}
-
-// CalculateMaxGasForCount calculates NFT mint max gas for the requested token count.
-func (f MintNFTFeeOptions) CalculateMaxGasForCount(count uint64) (uint64, error) {
-	f = f.withDefaults()
-	return multiplyGasForCount(f.GasFeeBase, f.FeeMultiplier, count, "MintNFTFeeOptions.CalculateMaxGasForCount")
-}
-
-func (f MintNFTFeeOptions) calculateMaxGasForSingle() uint64 {
-	f = f.withDefaults()
-	return f.GasFeeBase * f.FeeMultiplier
-}
-
-func (f MintNFTFeeOptions) withDefaults() MintNFTFeeOptions {
-	defaults := DefaultMintNFTFeeOptions()
-	if f.GasFeeBase == 0 {
-		f.GasFeeBase = defaults.GasFeeBase
-	}
-	if f.FeeMultiplier == 0 {
-		f.FeeMultiplier = defaults.FeeMultiplier
-	}
-	return f
-}
-
-func multiplyGasForCount(gasFeeBase, feeMultiplier, count uint64, methodName string) (uint64, error) {
-	if count == 0 {
-		return 0, fmt.Errorf("%s count must be positive", methodName)
-	}
-
-	max := ^uint64(0)
-	if gasFeeBase != 0 && feeMultiplier > max/gasFeeBase {
-		return 0, fmt.Errorf("%s overflow", methodName)
-	}
-	baseGas := gasFeeBase * feeMultiplier
-	if baseGas != 0 && count > max/baseGas {
-		return 0, fmt.Errorf("%s overflow", methodName)
-	}
-	return baseGas * count, nil
-}
-
-// BuildCreateTokenTx builds an unsigned Carbon create-token transaction.
-func BuildCreateTokenTx(tokenInfo TokenInfo, creator Bytes32, fees CreateTokenFeeOptions, maxData uint64, expiry int64) TxMsg {
-	return TxMsg{
+// BuildCreateTokenTx builds the Token.CreateToken call. Fees are planned from the message afterwards
+// (PlanFees, PhantasmaRPC.Fees()); unless limits carry a MaxGas the message is unplanned.
+func BuildCreateTokenTx(tokenInfo TokenInfo, creator Bytes32, limits TxLimits) TxMsg {
+	return applyTxLimits(TxMsg{
 		Type:    TxTypeCall,
-		Expiry:  effectiveExpiry(expiry),
-		MaxGas:  fees.CalculateMaxGas(tokenInfo.Symbol),
-		MaxData: maxData,
 		GasFrom: creator,
 		Payload: MustSmallString(""),
 		Msg: &TxMsgCall{
@@ -394,111 +201,70 @@ func BuildCreateTokenTx(tokenInfo TokenInfo, creator Bytes32, fees CreateTokenFe
 			MethodID: uint32(TokenMethodCreateToken),
 			Args:     Serialize(&tokenInfo),
 		},
-	}
+	}, limits)
 }
 
-// BuildCreateTokenTxAndSign builds, signs and serializes a create-token transaction.
-func BuildCreateTokenTxAndSign(tokenInfo TokenInfo, signer cryptography.KeyPair, fees CreateTokenFeeOptions, maxData uint64, expiry int64) ([]byte, error) {
+// BuildCreateTokenTxAndSign builds, plans against config and signs with in-memory keys, returning
+// the envelope bytes. See PlanAndSignWithKeys.
+func BuildCreateTokenTxAndSign(tokenInfo TokenInfo, signer cryptography.KeyPair, config *GasConfig, options PlanAndSignOptions) ([]byte, error) {
 	creator, err := publicKeyFromSigner(signer)
 	if err != nil {
 		return nil, err
 	}
-	msg := BuildCreateTokenTx(tokenInfo, creator, fees, maxData, expiry)
-	return SignAndSerializeTxMsg(msg, signer)
+	return PlanAndSignWithKeys(BuildCreateTokenTx(tokenInfo, creator, options.TxLimits), []cryptography.KeyPair{signer}, config, options)
 }
 
-// BuildCreateTokenTxAndSignHex builds, signs and hex-encodes a create-token transaction.
-func BuildCreateTokenTxAndSignHex(tokenInfo TokenInfo, signer cryptography.KeyPair, fees CreateTokenFeeOptions, maxData uint64, expiry int64) (string, error) {
-	return signAndSerializeHex(BuildCreateTokenTxAndSign(tokenInfo, signer, fees, maxData, expiry))
+// BuildCreateTokenTxAndSignHex builds, plans, signs and hex-encodes a create-token transaction.
+func BuildCreateTokenTxAndSignHex(tokenInfo TokenInfo, signer cryptography.KeyPair, config *GasConfig, options PlanAndSignOptions) (string, error) {
+	return signAndSerializeHex(BuildCreateTokenTxAndSign(tokenInfo, signer, config, options))
 }
 
-// BuildCreateTokenSeriesTx builds an unsigned Carbon create-series transaction.
-func BuildCreateTokenSeriesTx(tokenID uint64, seriesInfo SeriesInfo, creator Bytes32, fees CreateSeriesFeeOptions, maxData uint64, expiry int64) TxMsg {
-	argsWriter := NewWriter()
-	argsWriter.Write8U(tokenID)
-	seriesInfo.WriteCarbon(argsWriter)
-
-	return TxMsg{
+// BuildCreateTokenSeriesTx builds the Token.CreateTokenSeries call. Fees are planned from the
+// message afterwards.
+func BuildCreateTokenSeriesTx(tokenID uint64, seriesInfo SeriesInfo, creator Bytes32, limits TxLimits) TxMsg {
+	args := CreateTokenSeriesArgs{TokenID: tokenID, Info: seriesInfo}
+	return applyTxLimits(TxMsg{
 		Type:    TxTypeCall,
-		Expiry:  effectiveExpiry(expiry),
-		MaxGas:  fees.CalculateMaxGas(),
-		MaxData: maxData,
 		GasFrom: creator,
 		Payload: MustSmallString(""),
 		Msg: &TxMsgCall{
 			ModuleID: uint32(ModuleIDToken),
 			MethodID: uint32(TokenMethodCreateTokenSeries),
-			Args:     argsWriter.Bytes(),
+			Args:     Serialize(&args),
 		},
-	}
+	}, limits)
 }
 
-// BuildCreateTokenSeriesTxAndSign builds, signs and serializes a create-series transaction.
-func BuildCreateTokenSeriesTxAndSign(tokenID uint64, seriesInfo SeriesInfo, signer cryptography.KeyPair, fees CreateSeriesFeeOptions, maxData uint64, expiry int64) ([]byte, error) {
+// BuildCreateTokenSeriesTxAndSign builds, plans against config and signs with in-memory keys,
+// returning the envelope bytes. See PlanAndSignWithKeys.
+func BuildCreateTokenSeriesTxAndSign(tokenID uint64, seriesInfo SeriesInfo, signer cryptography.KeyPair, config *GasConfig, options PlanAndSignOptions) ([]byte, error) {
 	creator, err := publicKeyFromSigner(signer)
 	if err != nil {
 		return nil, err
 	}
-	msg := BuildCreateTokenSeriesTx(tokenID, seriesInfo, creator, fees, maxData, expiry)
-	return SignAndSerializeTxMsg(msg, signer)
+	return PlanAndSignWithKeys(BuildCreateTokenSeriesTx(tokenID, seriesInfo, creator, options.TxLimits), []cryptography.KeyPair{signer}, config, options)
 }
 
-// BuildCreateTokenSeriesTxAndSignHex builds, signs and hex-encodes a create-series transaction.
-func BuildCreateTokenSeriesTxAndSignHex(tokenID uint64, seriesInfo SeriesInfo, signer cryptography.KeyPair, fees CreateSeriesFeeOptions, maxData uint64, expiry int64) (string, error) {
-	return signAndSerializeHex(BuildCreateTokenSeriesTxAndSign(tokenID, seriesInfo, signer, fees, maxData, expiry))
+// BuildCreateTokenSeriesTxAndSignHex builds, plans, signs and hex-encodes a create-series transaction.
+func BuildCreateTokenSeriesTxAndSignHex(tokenID uint64, seriesInfo SeriesInfo, signer cryptography.KeyPair, config *GasConfig, options PlanAndSignOptions) (string, error) {
+	return signAndSerializeHex(BuildCreateTokenSeriesTxAndSign(tokenID, seriesInfo, signer, config, options))
 }
 
-// BuildMintNonFungibleTx builds an unsigned Carbon NFT mint transaction.
-func BuildMintNonFungibleTx(tokenID uint64, seriesID uint32, sender Bytes32, receiver Bytes32, rom []byte, ram []byte, fees MintNFTFeeOptions, maxData uint64, expiry int64) TxMsg {
-	return TxMsg{
-		Type:    TxTypeMintNonFungible,
-		Expiry:  effectiveExpiry(expiry),
-		MaxGas:  fees.calculateMaxGasForSingle(),
-		MaxData: maxData,
-		GasFrom: sender,
-		Payload: MustSmallString(""),
-		Msg: &TxMsgMintNonFungible{
-			TokenID:  tokenID,
-			To:       receiver,
-			SeriesID: seriesID,
-			ROM:      rom,
-			RAM:      ram,
-		},
+// BuildMintPhantasmaNonFungibleTx builds the Token.MintPhantasmaNonFungible call: one call, one
+// recipient, one entry per minted instance, each naming the Phantasma series it is minted into and
+// carrying the public ROM. Instances of several series may share one call. Fees are planned from
+// the message afterwards.
+func BuildMintPhantasmaNonFungibleTx(tokenID uint64, sender Bytes32, receiver Bytes32, tokens []PhantasmaNFTMintInfo, limits TxLimits) (TxMsg, error) {
+	if len(tokens) == 0 {
+		return TxMsg{}, fmt.Errorf("tokens must not be empty")
 	}
-}
-
-// BuildMintNonFungibleTxAndSign builds, signs and serializes an NFT mint transaction.
-func BuildMintNonFungibleTxAndSign(tokenID uint64, seriesID uint32, signer cryptography.KeyPair, receiver Bytes32, rom []byte, ram []byte, fees MintNFTFeeOptions, maxData uint64, expiry int64) ([]byte, error) {
-	sender, err := publicKeyFromSigner(signer)
-	if err != nil {
-		return nil, err
-	}
-	msg := BuildMintNonFungibleTx(tokenID, seriesID, sender, receiver, rom, ram, fees, maxData, expiry)
-	return SignAndSerializeTxMsg(msg, signer)
-}
-
-// BuildMintNonFungibleTxAndSignHex builds, signs and hex-encodes an NFT mint transaction.
-func BuildMintNonFungibleTxAndSignHex(tokenID uint64, seriesID uint32, signer cryptography.KeyPair, receiver Bytes32, rom []byte, ram []byte, fees MintNFTFeeOptions, maxData uint64, expiry int64) (string, error) {
-	return signAndSerializeHex(BuildMintNonFungibleTxAndSign(tokenID, seriesID, signer, receiver, rom, ram, fees, maxData, expiry))
-}
-
-// BuildMintPhantasmaNonFungibleTx builds an unsigned Phantasma NFT mint transaction.
-func BuildMintPhantasmaNonFungibleTx(tokenID uint64, sender Bytes32, receiver Bytes32, tokens []PhantasmaNFTMintInfo, fees MintNFTFeeOptions, maxData uint64, expiry int64) (TxMsg, error) {
-	maxGas, err := fees.CalculateMaxGasForCount(uint64(len(tokens)))
-	if err != nil {
-		return TxMsg{}, err
-	}
-
 	args := MintPhantasmaNonFungibleArgs{
 		TokenID: tokenID,
 		Address: receiver,
-		Tokens:  tokens,
+		Tokens:  append([]PhantasmaNFTMintInfo(nil), tokens...),
 	}
-	return TxMsg{
+	return applyTxLimits(TxMsg{
 		Type:    TxTypeCall,
-		Expiry:  effectiveExpiry(expiry),
-		MaxGas:  maxGas,
-		MaxData: maxData,
 		GasFrom: sender,
 		Payload: MustSmallString(""),
 		Msg: &TxMsgCall{
@@ -506,11 +272,11 @@ func BuildMintPhantasmaNonFungibleTx(tokenID uint64, sender Bytes32, receiver By
 			MethodID: uint32(TokenMethodMintPhantasmaNonFungible),
 			Args:     Serialize(&args),
 		},
-	}, nil
+	}, limits), nil
 }
 
-// BuildMintPhantasmaNonFungibleSingleTx builds an unsigned single-Phantasma-NFT mint transaction.
-func BuildMintPhantasmaNonFungibleSingleTx(tokenID uint64, phantasmaSeriesID *big.Int, sender Bytes32, receiver Bytes32, publicRom []byte, ram []byte, fees MintNFTFeeOptions, maxData uint64, expiry int64) (TxMsg, error) {
+// BuildMintPhantasmaNonFungibleSingleTx builds a single-instance Phantasma NFT mint.
+func BuildMintPhantasmaNonFungibleSingleTx(tokenID uint64, phantasmaSeriesID *big.Int, sender Bytes32, receiver Bytes32, publicRom []byte, ram []byte, limits TxLimits) (TxMsg, error) {
 	if err := requireBigInt("phantasmaSeriesID", phantasmaSeriesID); err != nil {
 		return TxMsg{}, err
 	}
@@ -528,55 +294,55 @@ func BuildMintPhantasmaNonFungibleSingleTx(tokenID uint64, phantasmaSeriesID *bi
 				RAM:               ram,
 			},
 		},
-		fees,
-		maxData,
-		expiry,
+		limits,
 	)
 }
 
-// MustBuildMintPhantasmaNonFungibleSingleTx builds a single-Phantasma-NFT mint transaction and panics on validation errors.
-func MustBuildMintPhantasmaNonFungibleSingleTx(tokenID uint64, phantasmaSeriesID *big.Int, sender Bytes32, receiver Bytes32, publicRom []byte, ram []byte, fees MintNFTFeeOptions, maxData uint64, expiry int64) TxMsg {
-	out, err := BuildMintPhantasmaNonFungibleSingleTx(tokenID, phantasmaSeriesID, sender, receiver, publicRom, ram, fees, maxData, expiry)
+// MustBuildMintPhantasmaNonFungibleSingleTx builds a single-instance Phantasma NFT mint and panics on validation errors.
+func MustBuildMintPhantasmaNonFungibleSingleTx(tokenID uint64, phantasmaSeriesID *big.Int, sender Bytes32, receiver Bytes32, publicRom []byte, ram []byte, limits TxLimits) TxMsg {
+	out, err := BuildMintPhantasmaNonFungibleSingleTx(tokenID, phantasmaSeriesID, sender, receiver, publicRom, ram, limits)
 	if err != nil {
 		panic(err)
 	}
 	return out
 }
 
-// BuildMintPhantasmaNonFungibleSingleTxAndSign builds, signs and serializes a single-Phantasma-NFT mint transaction.
-func BuildMintPhantasmaNonFungibleSingleTxAndSign(tokenID uint64, phantasmaSeriesID *big.Int, signer cryptography.KeyPair, receiver Bytes32, publicRom []byte, ram []byte, fees MintNFTFeeOptions, maxData uint64, expiry int64) ([]byte, error) {
+// BuildMintPhantasmaNonFungibleSingleTxAndSign builds, plans against config and signs a
+// single-instance Phantasma NFT mint, returning the envelope bytes. See PlanAndSignWithKeys.
+func BuildMintPhantasmaNonFungibleSingleTxAndSign(tokenID uint64, phantasmaSeriesID *big.Int, signer cryptography.KeyPair, receiver Bytes32, publicRom []byte, ram []byte, config *GasConfig, options PlanAndSignOptions) ([]byte, error) {
 	sender, err := publicKeyFromSigner(signer)
 	if err != nil {
 		return nil, err
 	}
-	msg, err := BuildMintPhantasmaNonFungibleSingleTx(tokenID, phantasmaSeriesID, sender, receiver, publicRom, ram, fees, maxData, expiry)
+	msg, err := BuildMintPhantasmaNonFungibleSingleTx(tokenID, phantasmaSeriesID, sender, receiver, publicRom, ram, options.TxLimits)
 	if err != nil {
 		return nil, err
 	}
-	return SignAndSerializeTxMsg(msg, signer)
+	return PlanAndSignWithKeys(msg, []cryptography.KeyPair{signer}, config, options)
 }
 
-// BuildMintPhantasmaNonFungibleSingleTxAndSignHex builds, signs and hex-encodes a single-Phantasma-NFT mint transaction.
-func BuildMintPhantasmaNonFungibleSingleTxAndSignHex(tokenID uint64, phantasmaSeriesID *big.Int, signer cryptography.KeyPair, receiver Bytes32, publicRom []byte, ram []byte, fees MintNFTFeeOptions, maxData uint64, expiry int64) (string, error) {
-	return signAndSerializeHex(BuildMintPhantasmaNonFungibleSingleTxAndSign(tokenID, phantasmaSeriesID, signer, receiver, publicRom, ram, fees, maxData, expiry))
+// BuildMintPhantasmaNonFungibleSingleTxAndSignHex builds, plans, signs and hex-encodes a single-instance Phantasma NFT mint.
+func BuildMintPhantasmaNonFungibleSingleTxAndSignHex(tokenID uint64, phantasmaSeriesID *big.Int, signer cryptography.KeyPair, receiver Bytes32, publicRom []byte, ram []byte, config *GasConfig, options PlanAndSignOptions) (string, error) {
+	return signAndSerializeHex(BuildMintPhantasmaNonFungibleSingleTxAndSign(tokenID, phantasmaSeriesID, signer, receiver, publicRom, ram, config, options))
 }
 
-// BuildMintPhantasmaNonFungibleTxAndSign builds, signs and serializes a Phantasma NFT mint transaction.
-func BuildMintPhantasmaNonFungibleTxAndSign(tokenID uint64, signer cryptography.KeyPair, receiver Bytes32, tokens []PhantasmaNFTMintInfo, fees MintNFTFeeOptions, maxData uint64, expiry int64) ([]byte, error) {
+// BuildMintPhantasmaNonFungibleTxAndSign builds, plans against config and signs a Phantasma NFT
+// mint, returning the envelope bytes. See PlanAndSignWithKeys.
+func BuildMintPhantasmaNonFungibleTxAndSign(tokenID uint64, signer cryptography.KeyPair, receiver Bytes32, tokens []PhantasmaNFTMintInfo, config *GasConfig, options PlanAndSignOptions) ([]byte, error) {
 	sender, err := publicKeyFromSigner(signer)
 	if err != nil {
 		return nil, err
 	}
-	msg, err := BuildMintPhantasmaNonFungibleTx(tokenID, sender, receiver, tokens, fees, maxData, expiry)
+	msg, err := BuildMintPhantasmaNonFungibleTx(tokenID, sender, receiver, tokens, options.TxLimits)
 	if err != nil {
 		return nil, err
 	}
-	return SignAndSerializeTxMsg(msg, signer)
+	return PlanAndSignWithKeys(msg, []cryptography.KeyPair{signer}, config, options)
 }
 
-// BuildMintPhantasmaNonFungibleTxAndSignHex builds, signs and hex-encodes a Phantasma NFT mint transaction.
-func BuildMintPhantasmaNonFungibleTxAndSignHex(tokenID uint64, signer cryptography.KeyPair, receiver Bytes32, tokens []PhantasmaNFTMintInfo, fees MintNFTFeeOptions, maxData uint64, expiry int64) (string, error) {
-	return signAndSerializeHex(BuildMintPhantasmaNonFungibleTxAndSign(tokenID, signer, receiver, tokens, fees, maxData, expiry))
+// BuildMintPhantasmaNonFungibleTxAndSignHex builds, plans, signs and hex-encodes a Phantasma NFT mint.
+func BuildMintPhantasmaNonFungibleTxAndSignHex(tokenID uint64, signer cryptography.KeyPair, receiver Bytes32, tokens []PhantasmaNFTMintInfo, config *GasConfig, options PlanAndSignOptions) (string, error) {
+	return signAndSerializeHex(BuildMintPhantasmaNonFungibleTxAndSign(tokenID, signer, receiver, tokens, config, options))
 }
 
 // GetNFTAddress derives a Carbon NFT address from token and instance ids.
@@ -742,13 +508,6 @@ func CheckTokenSymbol(symbol string) error {
 		}
 	}
 	return nil
-}
-
-func effectiveExpiry(expiry int64) int64 {
-	if expiry != 0 {
-		return expiry
-	}
-	return NowUnixMillis() + 60_000
 }
 
 func signAndSerializeHex(data []byte, err error) (string, error) {

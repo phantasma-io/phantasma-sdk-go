@@ -40,7 +40,11 @@ Core transaction models:
 - `TokenListing`
 - `MarketConfig`
 
-Signing helpers:
+Signing helpers take one key per witness the message needs - a native transfer takes the sender's
+key, a gas-payer transfer the gas payer's and the owner's keys in any order, a call the keys of every
+witness it will carry. `SignTxMsgWith` signs through `carbon.TxSigner`s instead (a hardware wallet, a
+signing service; `carbon.KeyPairSigner` wraps in-memory keys). A message whose `MaxGas` is zero is
+unplanned and is refused: plan it first.
 
 ```go
 signed, err := carbon.SignTxMsg(tx, keyPair)
@@ -55,22 +59,31 @@ hexEncoded, err := carbon.SignAndSerializeTxMsgHex(tx, keyPair)
 if err != nil {
     log.Fatal(err)
 }
-_, _, _ = signed, encoded, hexEncoded
+gasPayerTx, err := carbon.SignTxMsg(tx, payerKeys, ownerKeys)
+if err != nil {
+    log.Fatal(err)
+}
+_, _, _, _ = signed, encoded, hexEncoded, gasPayerTx
 ```
 
 ## Token Module
 
-Token builders:
+Token builders assemble the message only and carry no prices: they take `TxLimits`, and a message
+built without a `MaxGas` is unplanned until `PlanFees` (or the RPC client's fee planner) prices it
+from the message. The `...AndSign` helpers plan against a `GasConfig` and sign in one step
+(`PlanAndSignOptions`, `PlanAndSignWithKeys`).
 
+- `BuildTransferFungibleTx`
+- `BuildTransferNonFungibleTx`
+- `BuildMintFungibleTx`
+- `BuildBurnFungibleTx`
+- `BuildBurnNonFungibleTx`
 - `BuildCreateTokenTx`
 - `BuildCreateTokenTxAndSign`
 - `BuildCreateTokenTxAndSignHex`
 - `BuildCreateTokenSeriesTx`
 - `BuildCreateTokenSeriesTxAndSign`
 - `BuildCreateTokenSeriesTxAndSignHex`
-- `BuildMintNonFungibleTx`
-- `BuildMintNonFungibleTxAndSign`
-- `BuildMintNonFungibleTxAndSignHex`
 - `BuildMintPhantasmaNonFungibleTx`
 - `BuildMintPhantasmaNonFungibleTxAndSign`
 - `BuildMintPhantasmaNonFungibleTxAndSignHex`
@@ -166,13 +179,16 @@ if err != nil {
     log.Fatal(err)
 }
 
-signedTx, err := carbon.BuildCreateTokenTxAndSign(
-    tokenInfo,
-    keyPair,
-    carbon.DefaultCreateTokenFeeOptions(),
-    100_000_000,
-    time.Now().UTC().Add(20*time.Minute).UnixMilli(),
-)
+gasConfig, err := client.GetGasConfig(ctx)
+if err != nil {
+    log.Fatal(err)
+}
+config, err := gasConfig.ToGasConfig()
+if err != nil {
+    log.Fatal(err)
+}
+
+signedTx, err := carbon.BuildCreateTokenTxAndSign(tokenInfo, keyPair, &config, carbon.PlanAndSignOptions{})
 ```
 
 For deterministic Phantasma NFT mints, build the public ROM without chain-owned `_i` and nested `rom` fields:
@@ -201,8 +217,11 @@ signedTx, err := carbon.BuildMintPhantasmaNonFungibleSingleTxAndSign(
     receiver,
     publicRom,
     nil,
-    carbon.DefaultMintNFTFeeOptions(),
-    100_000_000,
-    time.Now().UTC().Add(20*time.Minute).UnixMilli(),
+    &config,
+    carbon.PlanAndSignOptions{},
 )
 ```
+
+Chain-state facts the message does not carry (whether the series is unique, whether the token's supply
+row exists) are priced at their covering reading unless stated in `PlanAndSignOptions.FeePlanOptions`;
+the unused part of the offer is refunded.

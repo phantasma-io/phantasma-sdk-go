@@ -66,12 +66,14 @@ func TestMintPhantasmaNonFungibleSingleTxBuildsDeterministicCallArgs(t *testing.
 		receiver,
 		rom,
 		nil,
-		DefaultMintNFTFeeOptions(),
-		123,
-		999,
+		TxLimits{MaxData: 123, Expiry: 999},
 	)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Builders carry no prices: without a MaxGas the message is unplanned.
+	if tx.MaxGas != 0 {
+		t.Fatalf("an unplanned message must carry a zero offer, got %d", tx.MaxGas)
 	}
 
 	// The single-item helper is a thin package over the Token.Call ABI used by the C#/TS SDKs.

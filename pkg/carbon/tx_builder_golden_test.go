@@ -107,14 +107,16 @@ func carbonTxBuilderVector(t *testing.T, caseID string) []byte {
 		if err != nil {
 			t.Fatal(err)
 		}
-		msg := BuildCreateTokenTx(tokenInfo, sender, DefaultCreateTokenFeeOptions(), 100_000_000, 1_759_711_416_000)
+		// The fixtures were generated with the offers the retired fee constants produced; they are
+		// pinned here as numbers so the bytes stay pinned.
+		msg := BuildCreateTokenTx(tokenInfo, sender, TxLimits{MaxGas: 106_250_100_000_000, MaxData: 100_000_000, Expiry: 1_759_711_416_000})
 		return Serialize(&msg)
 	case "create_token_series_u256_id":
 		seriesInfo, err := BuildSeriesInfo(maxUint256(), 0, 0, sender)
 		if err != nil {
 			t.Fatal(err)
 		}
-		msg := BuildCreateTokenSeriesTx(^uint64(0), seriesInfo, sender, DefaultCreateSeriesFeeOptions(), 100_000_000, 1_759_711_416_000)
+		msg := BuildCreateTokenSeriesTx(^uint64(0), seriesInfo, sender, TxLimits{MaxGas: 25_000_100_000_000, MaxData: 100_000_000, Expiry: 1_759_711_416_000})
 		return Serialize(&msg)
 	case "mint_non_fungible_u256_nft_id":
 		schemas := PrepareStandardTokenSchemas(false)
@@ -122,7 +124,17 @@ func carbonTxBuilderVector(t *testing.T, caseID string) []byte {
 		if err != nil {
 			t.Fatal(err)
 		}
-		msg := BuildMintNonFungibleTx(^uint64(0), ^uint32(0), sender, sender, rom, nil, DefaultMintNFTFeeOptions(), 100_000_000, 1_759_711_416_000)
+		// A wire-format vector: the native NFT mint has no builder (the operation is disabled
+		// chain-wide), the message type stays.
+		msg := TxMsg{
+			Type:    TxTypeMintNonFungible,
+			Expiry:  1_759_711_416_000,
+			MaxGas:  10_000_000,
+			MaxData: 100_000_000,
+			GasFrom: sender,
+			Payload: MustSmallString(""),
+			Msg:     &TxMsgMintNonFungible{TokenID: ^uint64(0), To: sender, SeriesID: ^uint32(0), ROM: rom, RAM: nil},
+		}
 		return Serialize(&msg)
 	case "mint_phantasma_nft_single_u255_series":
 		schemas := PrepareStandardTokenSchemas(false)
@@ -131,7 +143,7 @@ func carbonTxBuilderVector(t *testing.T, caseID string) []byte {
 			t.Fatal(err)
 		}
 		seriesID := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 255), big.NewInt(1))
-		msg, err := BuildMintPhantasmaNonFungibleSingleTx(42, seriesID, sender, receiver, publicRom, nil, DefaultMintNFTFeeOptions(), 123, 1_759_711_416_000)
+		msg, err := BuildMintPhantasmaNonFungibleSingleTx(42, seriesID, sender, receiver, publicRom, nil, TxLimits{MaxGas: 10_000_000, MaxData: 123, Expiry: 1_759_711_416_000})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -219,7 +219,9 @@ func TestTokenBuilderVectors(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		msg := BuildCreateTokenTx(tokenInfo, sender, DefaultCreateTokenFeeOptions(), 100_000_000, 1_759_711_416_000)
+		// The fixture was generated with the offer the retired fee constants produced for a
+		// 5-character symbol; it is pinned here as the number so the bytes stay pinned.
+		msg := BuildCreateTokenTx(tokenInfo, sender, TxLimits{MaxGas: 106_250_100_000_000, MaxData: 100_000_000, Expiry: 1_759_711_416_000})
 		assertSerializedHex(t, vectorByKind(t, "TX-CREATE-TOKEN").hex, &msg)
 	})
 
@@ -228,7 +230,7 @@ func TestTokenBuilderVectors(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		msg := BuildCreateTokenSeriesTx(^uint64(0), seriesInfo, sender, DefaultCreateSeriesFeeOptions(), 100_000_000, 1_759_711_416_000)
+		msg := BuildCreateTokenSeriesTx(^uint64(0), seriesInfo, sender, TxLimits{MaxGas: 25_000_100_000_000, MaxData: 100_000_000, Expiry: 1_759_711_416_000})
 		assertSerializedHex(t, vectorByKind(t, "TX-CREATE-TOKEN-SERIES").hex, &msg)
 	})
 
@@ -244,7 +246,17 @@ func TestTokenBuilderVectors(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		msg := BuildMintNonFungibleTx(^uint64(0), ^uint32(0), sender, sender, rom, nil, DefaultMintNFTFeeOptions(), 100_000_000, 1_759_711_416_000)
+		// The native NFT mint is a wire type without a builder (the operation is disabled
+		// chain-wide), so the vector pins the raw message.
+		msg := TxMsg{
+			Type:    TxTypeMintNonFungible,
+			Expiry:  1_759_711_416_000,
+			MaxGas:  10_000_000,
+			MaxData: 100_000_000,
+			GasFrom: sender,
+			Payload: MustSmallString(""),
+			Msg:     &TxMsgMintNonFungible{TokenID: ^uint64(0), To: sender, SeriesID: ^uint32(0), ROM: rom, RAM: nil},
+		}
 		assertSerializedHex(t, vectorByKind(t, "TX-MINT-NON-FUNGIBLE").hex, &msg)
 	})
 }

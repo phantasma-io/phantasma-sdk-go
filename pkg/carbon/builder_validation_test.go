@@ -177,7 +177,7 @@ func TestRequiredPhantasmaIDsRejectNil(t *testing.T) {
 	if _, err := BuildNFTRom(schemas.ROM, nil, standardNFTMetadata()); err == nil || !strings.Contains(err.Error(), "phantasmaNFTID") {
 		t.Fatalf("nil NFT id must be rejected, got %v", err)
 	}
-	if _, err := BuildMintPhantasmaNonFungibleSingleTx(9, nil, EmptyBytes32, EmptyBytes32, nil, nil, MintNFTFeeOptions{}, 0, 0); err == nil || !strings.Contains(err.Error(), "phantasmaSeriesID") {
+	if _, err := BuildMintPhantasmaNonFungibleSingleTx(9, nil, EmptyBytes32, EmptyBytes32, nil, nil, TxLimits{}); err == nil || !strings.Contains(err.Error(), "phantasmaSeriesID") {
 		t.Fatalf("nil mint series id must be rejected, got %v", err)
 	}
 }

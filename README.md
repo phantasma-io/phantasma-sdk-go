@@ -72,7 +72,7 @@ The SDK includes `pkg/carbon` for Phantasma Phoenix Carbon transaction serializa
 - token-module argument/result blobs for create token, create series, mint, transfer, burn and metadata update calls;
 - high-level helpers for token metadata, NFT ROM/RAM, standard NFT schemas, transaction signing, and NFT address/instance-id conversion.
 
-Example: build and sign a Carbon NFT mint transaction:
+Example: build, plan and sign a Phantasma NFT mint transaction:
 
 ```go
 signer, err := cryptography.FromWIF("put WIF here")
@@ -86,7 +86,7 @@ if err != nil {
 }
 
 schemas := carbon.PrepareStandardTokenSchemas(false)
-rom, err := carbon.BuildNFTRom(schemas.ROM, big.NewInt(1), []carbon.MetadataField{
+publicRom, err := carbon.BuildPhantasmaNFTRom(schemas.ROM, []carbon.MetadataField{
     {Name: "name", Value: "Example NFT"},
     {Name: "description", Value: "Minted with phantasma-sdk-go Carbon helpers"},
     {Name: "imageURL", Value: "https://example.com/nft.png"},
@@ -97,16 +97,25 @@ if err != nil {
     log.Fatal(err)
 }
 
-signedTx, err := carbon.BuildMintNonFungibleTxAndSignHex(
+// Builders carry no prices: the mint is planned against the chain's gas config from the message.
+gasConfig, err := client.GetGasConfig(ctx)
+if err != nil {
+    log.Fatal(err)
+}
+config, err := gasConfig.ToGasConfig()
+if err != nil {
+    log.Fatal(err)
+}
+
+signedTx, err := carbon.BuildMintPhantasmaNonFungibleSingleTxAndSignHex(
     42,                 // Carbon token id
-    1,                  // Carbon series id
+    big.NewInt(1),      // Phantasma series id
     signer,
     receiver,
-    rom,
+    publicRom,
     nil,                // RAM
-    carbon.DefaultMintNFTFeeOptions(),
-    100_000_000,
-    time.Now().UTC().Add(20*time.Minute).UnixMilli(),
+    &config,
+    carbon.PlanAndSignOptions{},
 )
 if err != nil {
     log.Fatal(err)
