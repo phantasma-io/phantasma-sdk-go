@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-const validatorInt256FixtureSHA256 = "785a0ec3a9f7c78c15a6e76029e2f34b37fec7626b1ace62d9b668529e686f03"
+const validatorInt256FixtureSHA256 = "441fa92eedfa0c870fedd5a949c2f738525c7e38bd551c2626a0e97ae4bbfaea"
 
 type validatorInt256FixtureSet struct {
 	Int256               []validatorInt256Row       `json:"int256"`

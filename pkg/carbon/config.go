@@ -34,9 +34,9 @@ func (c *ChainConfig) ReadCarbon(r *Reader) {
 }
 
 // GasConfig stores Carbon gas, data and fee configuration. The gas-model-v2 extension fields
-// serialize only for Version >= 1, mirroring the node's data_blockchain.h wire format exactly:
-// the version-0 byte image is frozen forever for historical replay, and a version>=1 image
-// truncated to the v0 length fails to parse (the tail read panics on end of stream).
+// serialize only for Version >= 1, mirroring the chain's wire format exactly: the version-0 byte
+// image is frozen forever for historical replay, and a version>=1 image truncated to the v0 length
+// fails to parse (the tail read panics on end of stream).
 type GasConfig struct {
 	Version                 byte
 	MaxNameLength           byte
