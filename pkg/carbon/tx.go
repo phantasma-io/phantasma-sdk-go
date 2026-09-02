@@ -30,6 +30,48 @@ const (
 	TxTypePhantasmaRaw
 )
 
+// String names the type the way the SDK's constants do, for errors and logs.
+func (t TxType) String() string {
+	switch t {
+	case TxTypeCall:
+		return "Call"
+	case TxTypeCallMulti:
+		return "CallMulti"
+	case TxTypeTrade:
+		return "Trade"
+	case TxTypeTransferFungible:
+		return "TransferFungible"
+	case TxTypeTransferFungibleGasPayer:
+		return "TransferFungibleGasPayer"
+	case TxTypeTransferNonFungibleSingle:
+		return "TransferNonFungibleSingle"
+	case TxTypeTransferNonFungibleSingleGasPayer:
+		return "TransferNonFungibleSingleGasPayer"
+	case TxTypeTransferNonFungibleMulti:
+		return "TransferNonFungibleMulti"
+	case TxTypeTransferNonFungibleMultiGasPayer:
+		return "TransferNonFungibleMultiGasPayer"
+	case TxTypeMintFungible:
+		return "MintFungible"
+	case TxTypeBurnFungible:
+		return "BurnFungible"
+	case TxTypeBurnFungibleGasPayer:
+		return "BurnFungibleGasPayer"
+	case TxTypeMintNonFungible:
+		return "MintNonFungible"
+	case TxTypeBurnNonFungible:
+		return "BurnNonFungible"
+	case TxTypeBurnNonFungibleGasPayer:
+		return "BurnNonFungibleGasPayer"
+	case TxTypePhantasma:
+		return "Phantasma"
+	case TxTypePhantasmaRaw:
+		return "PhantasmaRaw"
+	default:
+		return fmt.Sprintf("TxType(%d)", byte(t))
+	}
+}
+
 // TxPayload is implemented by all Carbon transaction payload types.
 type TxPayload interface {
 	Blob
@@ -91,10 +133,87 @@ func (witness *Witness) ReadCarbon(r *Reader) {
 	witness.Signature = r.Read64()
 }
 
-// SignedTxMsg stores a Carbon transaction and its witnesses.
+// SignedTxMsg stores a Carbon transaction and its witnesses, in the envelope layout the chain reads:
+//
+//   - the native single-witness types append one bare 64-byte signature by GasFrom;
+//   - the gas-payer types append two bare signatures: first the gas payer (GasFrom), then the token
+//     owner (the payload's From), which the node resolves from the message rather than the envelope;
+//   - Call, CallMulti, Trade and Phantasma append a length-prefixed array of (address, signature)
+//     witnesses composed by the caller;
+//   - PhantasmaRaw carries no witnesses.
 type SignedTxMsg struct {
 	Msg       TxMsg
 	Witnesses []Witness
+}
+
+// RequiredWitnesses returns the addresses whose signatures the envelope of msg must carry, in
+// envelope order, for the types whose witness set the message fixes; fixed is false for the
+// witness-array types (Call, CallMulti, Trade, Phantasma), whose witnesses the caller chooses.
+// PhantasmaRaw fixes an empty set.
+func RequiredWitnesses(msg TxMsg) (addresses []Bytes32, fixed bool) {
+	switch msg.Type {
+	case TxTypeTransferFungible,
+		TxTypeTransferNonFungibleSingle,
+		TxTypeTransferNonFungibleMulti,
+		TxTypeMintFungible,
+		TxTypeBurnFungible,
+		TxTypeMintNonFungible,
+		TxTypeBurnNonFungible:
+		return []Bytes32{msg.GasFrom}, true
+	case TxTypeTransferFungibleGasPayer,
+		TxTypeTransferNonFungibleSingleGasPayer,
+		TxTypeTransferNonFungibleMultiGasPayer,
+		TxTypeBurnFungibleGasPayer,
+		TxTypeBurnNonFungibleGasPayer:
+		return []Bytes32{msg.GasFrom, gasPayerOwner(msg)}, true
+	case TxTypePhantasmaRaw:
+		return []Bytes32{}, true
+	default:
+		return nil, false
+	}
+}
+
+// EnvelopeBytes is the size of msg once signed - the envelope the block carries and gas model v2
+// bills - computed without a key: signatures are fixed-width, so zero-filled placeholder witnesses
+// serialize to exactly the signed length. The witness set is the one the message requires; for the
+// witness-array types (Call, CallMulti, Trade, Phantasma) witnessCount says how many witnesses will
+// sign, 0 meaning one. Every other type fixes its own count, and a non-zero witnessCount must agree
+// with it - a fee kind cannot tell a two-signature gas-payer message from its one-signature form,
+// so a wrong count here would size the envelope 64 bytes short and under-offer the transaction.
+func EnvelopeBytes(msg TxMsg, witnessCount int) (int, error) {
+	if witnessCount < 0 {
+		return 0, fmt.Errorf("witnessCount must not be negative")
+	}
+	required, fixed := RequiredWitnesses(msg)
+	if fixed {
+		if witnessCount != 0 && witnessCount != len(required) {
+			return 0, fmt.Errorf("%s carries %d witness(es), not %d", msg.Type, len(required), witnessCount)
+		}
+	} else {
+		if witnessCount == 0 {
+			witnessCount = 1
+		}
+		required = openWitnessPlaceholders(msg, witnessCount)
+	}
+	// Placeholder witnesses: the right addresses with zero signatures, which are exactly as long
+	// as real ones, so the serialized length is the signed length.
+	witnesses := make([]Witness, len(required))
+	for i, address := range required {
+		witnesses[i] = Witness{Address: address}
+	}
+	encoded, err := serializeBlobChecked(&SignedTxMsg{Msg: msg, Witnesses: witnesses})
+	if err != nil {
+		return 0, err
+	}
+	return len(encoded), nil
+}
+
+// openWitnessPlaceholders sizes a witness-array envelope: the gas payer, which the node requires
+// to be a witness, then anonymous fillers for the rest. Only the count affects the size.
+func openWitnessPlaceholders(msg TxMsg, witnessCount int) []Bytes32 {
+	addresses := make([]Bytes32, witnessCount)
+	addresses[0] = msg.GasFrom
+	return addresses
 }
 
 // WriteCarbon writes the signed transaction to w.
@@ -122,9 +241,19 @@ func (m *SignedTxMsg) WriteCarbon(w *Writer) {
 		if m.Witnesses[0].Address != m.Msg.GasFrom {
 			panic("gas witness address mismatch")
 		}
+		if m.Witnesses[1].Address != gasPayerOwner(m.Msg) {
+			panic("from witness address mismatch")
+		}
 		w.Write64(m.Witnesses[0].Signature)
 		w.Write64(m.Witnesses[1].Signature)
 	case TxTypeCall, TxTypeCallMulti, TxTypeTrade, TxTypePhantasma:
+		// The witness set of these types is the caller's to choose, with one rule the node
+		// enforces: the account paying the gas must be among the signers, or the transaction is
+		// rejected as "not signed by gas payer". Catching it here names the mistake instead of
+		// spending a round trip on it.
+		if !m.hasWitness(m.Msg.GasFrom) {
+			panic("the gas payer must be one of the witnesses")
+		}
 		w.Write4(int32(len(m.Witnesses)))
 		for i := range m.Witnesses {
 			m.Witnesses[i].WriteCarbon(w)
@@ -159,7 +288,7 @@ func (m *SignedTxMsg) ReadCarbon(r *Reader) {
 		TxTypeBurnNonFungibleGasPayer:
 		m.Witnesses = append(m.Witnesses,
 			Witness{Address: m.Msg.GasFrom, Signature: r.Read64()},
-			Witness{Address: m.fromAddress(), Signature: r.Read64()},
+			Witness{Address: gasPayerOwner(m.Msg), Signature: r.Read64()},
 		)
 	case TxTypeCall, TxTypeCallMulti, TxTypeTrade, TxTypePhantasma:
 		count := r.ReadLengthFor(96)
@@ -181,18 +310,30 @@ func (m *SignedTxMsg) requireWitnessCount(count int) {
 	}
 }
 
-func (m *SignedTxMsg) fromAddress() Bytes32 {
-	switch msg := m.Msg.Msg.(type) {
+func (m *SignedTxMsg) hasWitness(address Bytes32) bool {
+	for i := range m.Witnesses {
+		if m.Witnesses[i].Address == address {
+			return true
+		}
+	}
+	return false
+}
+
+// gasPayerOwner is the token owner of a gas-payer message: the account whose tokens move, as
+// opposed to GasFrom, which only pays. Every gas-payer payload carries it as From; a payload of
+// any other type yields the zero address.
+func gasPayerOwner(msg TxMsg) Bytes32 {
+	switch payload := msg.Msg.(type) {
 	case *TxMsgTransferFungibleGasPayer:
-		return msg.From
+		return payload.From
 	case *TxMsgTransferNonFungibleSingleGasPayer:
-		return msg.From
+		return payload.From
 	case *TxMsgTransferNonFungibleMultiGasPayer:
-		return msg.From
+		return payload.From
 	case *TxMsgBurnFungibleGasPayer:
-		return msg.From
+		return payload.From
 	case *TxMsgBurnNonFungibleGasPayer:
-		return msg.From
+		return payload.From
 	default:
 		return EmptyBytes32
 	}
