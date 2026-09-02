@@ -7,9 +7,8 @@ import (
 )
 
 // estimateTransaction response decoding: the node serializes 64-bit amounts as decimal strings
-// (JSON-number precision), and a completed estimate must convert into the same
-// carbon.NativeFeeEstimate the Tier-1 estimator produces so wallet code consumes both tiers
-// identically.
+// (JSON-number precision), and a completed estimate must convert into the same carbon.FeeQuote
+// the offline calculator produces so wallet code consumes both identically.
 
 // Completed dry run: recommendations present, no abort. recommendedMaxGas deliberately exceeds
 // 2^53 to pin the strings-not-numbers decision.
@@ -44,9 +43,9 @@ func TestEstimateTransactionCompletedConverts(t *testing.T) {
 	if result.WouldAbort {
 		t.Fatalf("completed estimate should not report wouldAbort")
 	}
-	estimate, err := result.ToFeeEstimate()
+	estimate, err := result.ToFeeQuote()
 	if err != nil {
-		t.Fatalf("ToFeeEstimate: %v", err)
+		t.Fatalf("ToFeeQuote: %v", err)
 	}
 	// Above-2^53 value survives exactly because it rides a string.
 	if estimate.MaxGas != 100_000_000_000_000_000 {
@@ -70,7 +69,7 @@ func TestEstimateTransactionAbortedRefusesConversion(t *testing.T) {
 	if !result.WouldAbort {
 		t.Fatalf("aborted estimate should report wouldAbort")
 	}
-	if _, err := result.ToFeeEstimate(); err == nil || !strings.Contains(err.Error(), "gas fees") {
+	if _, err := result.ToFeeQuote(); err == nil || !strings.Contains(err.Error(), "gas fees") {
 		t.Fatalf("expected an abort error mentioning the reason, got %v", err)
 	}
 }
@@ -81,7 +80,7 @@ func TestEstimateTransactionMissingFieldFails(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"wouldAbort": false}`), &result); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if _, err := result.ToFeeEstimate(); err == nil {
+	if _, err := result.ToFeeQuote(); err == nil {
 		t.Fatalf("expected a missing-field error, got nil")
 	}
 }

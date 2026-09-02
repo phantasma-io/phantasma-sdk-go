@@ -280,14 +280,14 @@ type EstimateTransactionResult struct {
 	RecommendedMaxData *string `json:"recommendedMaxData,omitempty"`
 }
 
-// ToFeeEstimate converts a completed estimate into the same carbon.NativeFeeEstimate the Tier-1
-// estimator produces, so wallet code consumes both tiers identically: MaxGas/MaxData are the
-// recommended ceilings and ExpectedGasBill is the exact settled bill. It returns an error when
-// WouldAbort is set - an aborted simulation has no recommendations (retry with a higher offer or
-// fall back to the Tier-1 estimator) - and on malformed numeric strings.
-func (e *EstimateTransactionResult) ToFeeEstimate() (carbon.NativeFeeEstimate, error) {
+// ToFeeQuote converts a completed estimate into the same carbon.FeeQuote the offline calculator
+// produces, so wallet code consumes both identically: MaxGas/MaxData are the recommended ceilings
+// and ExpectedGasBill is the exact settled bill. It returns an error when WouldAbort is set - an
+// aborted simulation has no recommendations (retry with a higher offer or fall back to the offline
+// calculator) - and on malformed numeric strings.
+func (e *EstimateTransactionResult) ToFeeQuote() (carbon.FeeQuote, error) {
 	if e.WouldAbort {
-		return carbon.NativeFeeEstimate{}, fmt.Errorf("estimateTransaction reported the transaction would abort: %s", e.AbortReason)
+		return carbon.FeeQuote{}, fmt.Errorf("estimateTransaction reported the transaction would abort: %s", e.AbortReason)
 	}
 	var err error
 	parse := func(value *string, fieldName string) uint64 {
@@ -305,15 +305,15 @@ func (e *EstimateTransactionResult) ToFeeEstimate() (carbon.NativeFeeEstimate, e
 		}
 		return v
 	}
-	estimate := carbon.NativeFeeEstimate{
+	quote := carbon.FeeQuote{
 		MaxGas:          parse(e.RecommendedMaxGas, "recommendedMaxGas"),
 		MaxData:         parse(e.RecommendedMaxData, "recommendedMaxData"),
 		ExpectedGasBill: parse(e.GasBillKcalBase, "gasBillKcalBase"),
 	}
 	if err != nil {
-		return carbon.NativeFeeEstimate{}, err
+		return carbon.FeeQuote{}, err
 	}
-	return estimate, nil
+	return quote, nil
 }
 
 // GasConfigResult is the getGasConfig response: the current on-chain gas configuration plus the
