@@ -13,7 +13,6 @@ import (
 	"time"
 
 	chain "github.com/phantasma-io/phantasma-sdk-go/pkg/blockchain"
-	"github.com/phantasma-io/phantasma-sdk-go/pkg/carbon"
 	"github.com/phantasma-io/phantasma-sdk-go/pkg/cryptography"
 	"github.com/phantasma-io/phantasma-sdk-go/pkg/jsonrpc"
 	resp "github.com/phantasma-io/phantasma-sdk-go/pkg/rpc/response"
@@ -667,15 +666,6 @@ func (rpc PhantasmaRPC) SendRawTransaction(ctx context.Context, txData string) (
 // SendCarbonTransaction broadcasts a serialized Carbon transaction.
 func (rpc PhantasmaRPC) SendCarbonTransaction(ctx context.Context, txData string) (string, error) {
 	return rpc.callString(ctx, "sendCarbonTransaction", txData)
-}
-
-// SignAndSendCarbonTransaction signs, serializes and broadcasts a Carbon transaction.
-func (rpc PhantasmaRPC) SignAndSendCarbonTransaction(ctx context.Context, msg carbon.TxMsg, keys cryptography.KeyPair) (string, error) {
-	signedTx, err := carbon.SignAndSerializeTxMsg(msg, keys)
-	if err != nil {
-		return "", err
-	}
-	return rpc.SendCarbonTransaction(ctx, hex.EncodeToString(signedTx))
 }
 
 // SignAndSendTransaction builds, signs and broadcasts a classic VM transaction with a binary payload.

@@ -139,7 +139,7 @@ The RPC client now exposes the Carbon endpoints used by the current C#/TS SDKs. 
 - contract/organization lookup: `GetContracts`, `GetContractByName`, `GetContractByAddress`, `GetOrganization`, `GetOrganizations`, `GetOrganizationMembers`, `GetOrganizationMember`;
 - Carbon token views: `GetTokensByOwner`, `GetTokenWithID`, `GetTokenSeries`, `GetTokenSeriesByID`, `GetTokenNFTs`, `GetAccountFungibleTokens`, `GetAccountNFTs`, `GetAccountOwnedTokens`, `GetAccountOwnedTokenSeries`;
 - archive and auction helpers: `GetArchive`, `ReadArchive`, `WriteArchive`, `GetAuctionsCount`, `GetAuctions`, `GetAuction`;
-- transaction broadcast: `SendCarbonTransaction`, `SignAndSendCarbonTransaction`.
+- transaction broadcast: `SendCarbonTransaction`, and `SendTransaction`, which plans, pre-flights, signs and sends in one step.
 
 Cursor-paginated endpoints return `response.CursorPaginatedResult[T]`.
 Carbon token id filters use `uint64`, Carbon series id filters use `uint32`, and `0` means no Carbon id filter. `GetTokenNFTsWithSeriesID` accepts the Phantasma Series ID string filter exposed by current RPC nodes.

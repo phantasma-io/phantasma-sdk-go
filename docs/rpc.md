@@ -50,7 +50,7 @@ The wrapper also includes the Carbon endpoints exposed by the current C#/TS SDKs
 - `GetAuctionsCount`, `GetAuctions`, `GetAuction`
 - `GetArchive`, `ReadArchive`, `WriteArchive`
 - `GetNFT`, `GetNFTs`
-- `SendCarbonTransaction`, `SignAndSendCarbonTransaction`
+- `SendCarbonTransaction`, `SendTransaction`
 - `SignAndSendTransaction`, `SignAndSendTransactionWithExpiration`
 
 Organization methods are name-first and pass the registered organization name directly to RPC; numeric Carbon organization IDs are internal node storage details, not public SDK parameters.
@@ -116,10 +116,11 @@ if err != nil {
 }
 ```
 
-For the common sign-and-broadcast flow:
+For the common flow - plan the fee from the message, pre-flight a token creation, sign with every
+witness and broadcast - use `SendTransaction`:
 
 ```go
-hash, err := client.SignAndSendCarbonTransaction(ctx, tx, keyPair)
+hash, err := client.SendTransaction(ctx, tx, carbon.KeyPairSigners(keyPair), rpc.SendTransactionOptions{})
 if err != nil {
     log.Fatal(err)
 }
