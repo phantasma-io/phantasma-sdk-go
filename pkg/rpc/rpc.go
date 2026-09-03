@@ -513,7 +513,9 @@ func (rpc PhantasmaRPC) GetChain(ctx context.Context, name string, extended bool
 // carbon.EstimateNativeFee for Tier-1 fee estimates.
 func (rpc PhantasmaRPC) GetGasConfig(ctx context.Context) (resp.GasConfigResult, error) {
 	var gasConfig resp.GasConfigResult
-	if err := rpc.callObject(ctx, &gasConfig, "getGasConfig"); err != nil {
+	// The node rejects a request without a params field as a parse error, so the empty list is
+	// sent explicitly, as the other parameterless wrappers do.
+	if err := rpc.callObject(ctx, &gasConfig, "getGasConfig", []interface{}{}); err != nil {
 		return resp.GasConfigResult{}, err
 	}
 	return gasConfig, nil
