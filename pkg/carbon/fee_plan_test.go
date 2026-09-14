@@ -63,6 +63,16 @@ func phantasmaMintCall(gasFrom, recipient Bytes32, tokens ...PhantasmaNFTMintInf
 	return tokenCall(gasFrom, TokenMethodMintPhantasmaNonFungible, &MintPhantasmaNonFungibleArgs{TokenID: 9, Address: recipient, Tokens: tokens})
 }
 
+// onlyKind returns the single operation a plan priced. A plan that priced none or several is a
+// test that asked the wrong question, so it fails here rather than further down.
+func onlyKind(t *testing.T, plan FeePlan) NativeFeeKind {
+	t.Helper()
+	if len(plan.Kinds) != 1 {
+		t.Fatalf("expected one priced operation, got %v", plan.Kinds)
+	}
+	return plan.Kinds[0]
+}
+
 func plan(t *testing.T, msg TxMsg, config GasConfig, options FeePlanOptions) FeePlan {
 	t.Helper()
 	result, err := PlanFees(msg, &config, options)
@@ -79,7 +89,7 @@ func TestPlanFeesPlansAGasTokenTransferForItsEnvelopeAloneAndAppliesItWithoutTou
 	msg := planTx(TxTypeTransferFungible, payer, &TxMsgTransferFungible{To: owner, TokenID: config.GasTokenID, Amount: 10_000_000})
 
 	got := plan(t, msg, config, FeePlanOptions{})
-	if got.Kind != NativeFeeTransferFungible || got.EnvelopeBytes != 170 || got.ExpectedGasBill != 42_600_000 || got.MaxGas != 42_600_000 || got.MaxData != 0 {
+	if onlyKind(t, got) != NativeFeeTransferFungible || got.EnvelopeBytes != 170 || got.ExpectedGasBill != 42_600_000 || got.MaxGas != 42_600_000 || got.MaxData != 0 {
 		t.Fatalf("plan = %+v", got)
 	}
 	planned := got.Apply(msg)
@@ -153,7 +163,7 @@ func TestPlanFeesReadsTheTokenBeingCreatedOutOfTheCall(t *testing.T) {
 
 	info := planTokenInfo(t, payer, false, nil)
 	fungible := plan(t, tokenCall(payer, TokenMethodCreateToken, &info), config, oneWitness)
-	if fungible.Kind != NativeFeeCreateToken || fungible.NewStorageQuanta != 3 || fungible.MaxData != 600_000 {
+	if onlyKind(t, fungible) != NativeFeeCreateToken || fungible.NewStorageQuanta != 3 || fungible.MaxData != 600_000 {
 		t.Fatalf("fungible creation = %+v", fungible)
 	}
 	if fungible.ExpectedGasBill != planBill(0, fungible.EnvelopeBytes+3+8, policy) {
@@ -233,7 +243,7 @@ func TestPlanFeesReadsTheSeriesBeingCreatedOutOfTheCall(t *testing.T) {
 	msg := tokenCall(payer, TokenMethodCreateTokenSeries, &CreateTokenSeriesArgs{TokenID: 9, Info: series})
 
 	got := plan(t, msg, config, oneWitness)
-	if got.Kind != NativeFeeCreateTokenSeries || got.NewStorageQuanta != 3 || got.ExpectedGasBill != planBill(0, got.EnvelopeBytes+3+4, 25_000_000_000_000) {
+	if onlyKind(t, got) != NativeFeeCreateTokenSeries || got.NewStorageQuanta != 3 || got.ExpectedGasBill != planBill(0, got.EnvelopeBytes+3+4, 25_000_000_000_000) {
 		t.Fatalf("series plan = %+v", got)
 	}
 	if plan(t, msg, config, FeePlanOptions{WitnessCount: 1, SeriesWithoutMetaID: true}).NewStorageQuanta != 2 {
@@ -248,7 +258,7 @@ func TestPlanFeesReadsEveryMintedInstanceOutOfAPhantasmaMintCall(t *testing.T) {
 	payer, owner := MustBytes32(payerKeys.PublicKey()), MustBytes32(ownerKeys.PublicKey())
 	config := feeV2Config()
 	got := plan(t, phantasmaMintCall(payer, owner, phantasmaMintInfo(7, 182)), config, FeePlanOptions{WitnessCount: 1, UniqueSeries: true, SupplyRowExists: true})
-	if got.Kind != NativeFeeMintPhantasmaNonFungible || got.NewStorageQuanta != 5 || got.MaxData != 1_000_000 {
+	if onlyKind(t, got) != NativeFeeMintPhantasmaNonFungible || got.NewStorageQuanta != 5 || got.MaxData != 1_000_000 {
 		t.Fatalf("mint plan = %+v", got)
 	}
 	if got.ExpectedGasBill != planBill(30, got.EnvelopeBytes+5+44, 0) {
@@ -340,7 +350,7 @@ func TestPlanFeesDemandsWhatABurnedNftHoldsAndPricesItsReturn(t *testing.T) {
 	}
 
 	empty := plan(t, burn, config, FeePlanOptions{TokenBurnedBefore: true, SupplyRowExists: true, Infusions: []InfusedAsset{}})
-	if empty.Kind != NativeFeeBurnNonFungible || empty.ExpectedGasBill != planBill(30, empty.EnvelopeBytes, 0) {
+	if onlyKind(t, empty) != NativeFeeBurnNonFungible || empty.ExpectedGasBill != planBill(30, empty.EnvelopeBytes, 0) {
 		t.Fatalf("empty burn = %+v", empty)
 	}
 	returned := plan(t, burn, config, FeePlanOptions{TokenBurnedBefore: true, SupplyRowExists: true, Infusions: []InfusedAsset{
@@ -397,7 +407,7 @@ func TestPlanFeesPricesEveryInstanceOfAMultiInstanceNftTransfer(t *testing.T) {
 	config := feeV2Config()
 	msg := planTx(TxTypeTransferNonFungibleMulti, payer, &TxMsgTransferNonFungibleMulti{To: owner, TokenID: 97, InstanceIDs: []uint64{11, 12}})
 	got := plan(t, msg, config, FeePlanOptions{})
-	if got.Kind != NativeFeeTransferNonFungible || got.NewStorageQuanta != 3 || got.DeletedStorageQuanta != 2 || got.MaxData != 3*config.DataEscrowPerRow {
+	if onlyKind(t, got) != NativeFeeTransferNonFungible || got.NewStorageQuanta != 3 || got.DeletedStorageQuanta != 2 || got.MaxData != 3*config.DataEscrowPerRow {
 		t.Fatalf("multi transfer plan = %+v", got)
 	}
 	if got.ExpectedGasBill != planBill(20, got.EnvelopeBytes+1, 0) {
@@ -417,7 +427,7 @@ func TestPlanFeesPlansARawNftMintWithItsRomAsStored(t *testing.T) {
 	config := feeV2Config()
 	msg := planTx(TxTypeMintNonFungible, payer, &TxMsgMintNonFungible{TokenID: 9, To: owner, SeriesID: 1, ROM: make([]byte, 100), RAM: []byte{}})
 	got := plan(t, msg, config, FeePlanOptions{SupplyRowExists: true})
-	if got.Kind != NativeFeeMintNonFungible || got.NewStorageQuanta != 5 || got.ExpectedGasBill != planBill(10, got.EnvelopeBytes+5+12, 0) {
+	if onlyKind(t, got) != NativeFeeMintNonFungible || got.NewStorageQuanta != 5 || got.ExpectedGasBill != planBill(10, got.EnvelopeBytes+5+12, 0) {
 		t.Fatalf("raw mint plan = %+v", got)
 	}
 	if plan(t, msg, config, FeePlanOptions{SupplyRowExists: true, RomWithoutMetaID: true}).NewStorageQuanta != 4 {
@@ -432,7 +442,7 @@ func TestPlanFeesRecognisesANameRegistration(t *testing.T) {
 	args := RegisterNameArgs{Address: payer, Name: MustSmallString("alice")}
 	msg := planTx(TxTypeCall, payer, &TxMsgCall{ModuleID: uint32(ModuleIDGovernance), MethodID: uint32(GovernanceMethodRegisterName), Args: Serialize(&args)})
 	got := plan(t, msg, config, oneWitness)
-	if got.Kind != NativeFeeRegisterName || got.MaxData != 0 || got.ExpectedGasBill != planBill(0, got.EnvelopeBytes, 100_000_000_000_000_000>>4) {
+	if onlyKind(t, got) != NativeFeeRegisterName || got.MaxData != 0 || got.ExpectedGasBill != planBill(0, got.EnvelopeBytes, 100_000_000_000_000_000>>4) {
 		t.Fatalf("name registration plan = %+v", got)
 	}
 }
@@ -442,12 +452,12 @@ func TestPlanFeesBudgetsAnAllowanceForScriptsAndUnmodelledCallsInsteadOfGuessing
 	payer := MustBytes32(payerKeys.PublicKey())
 	config := feeV2Config()
 	script := planTx(TxTypePhantasma, payer, &TxMsgPhantasma{Nexus: MustSmallString("simnet"), Chain: MustSmallString("main"), Script: make([]byte, 40)})
-	if got := plan(t, script, config, oneWitness); got.Kind != NativeFeeScript {
-		t.Fatalf("a script must be budgeted, got %s", got.Kind)
+	if got := plan(t, script, config, oneWitness); onlyKind(t, got) != NativeFeeScript {
+		t.Fatalf("a script must be budgeted, got %s", onlyKind(t, got))
 	}
 	query := planTx(TxTypeCall, payer, &TxMsgCall{ModuleID: uint32(ModuleIDToken), MethodID: uint32(TokenMethodGetBalance), Args: make([]byte, 40)})
 	got := plan(t, query, config, FeePlanOptions{WitnessCount: 1, ScriptUnitsAllowance: 100})
-	if got.Kind != NativeFeeScript || got.ExpectedGasBill != planBill(100, got.EnvelopeBytes+4+512, 0) {
+	if onlyKind(t, got) != NativeFeeScript || got.ExpectedGasBill != planBill(100, got.EnvelopeBytes+4+512, 0) {
 		t.Fatalf("unmodelled call plan = %+v", got)
 	}
 	// A raw Phantasma transaction has no price the planner can put on it.

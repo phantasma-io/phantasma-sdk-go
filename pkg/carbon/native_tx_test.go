@@ -59,7 +59,7 @@ func TestBuildTransferFungibleTxSwitchesToTheGasPayerFormWhenAnotherAccountPays(
 	if len(signed.Witnesses) != 2 || signed.Witnesses[0].Address != payer || signed.Witnesses[1].Address != owner {
 		t.Fatalf("witnesses = %+v", signed.Witnesses)
 	}
-	if plan(t, msg, feeV2Config(), FeePlanOptions{}).Kind != NativeFeeTransferFungible {
+	if onlyKind(t, plan(t, msg, feeV2Config(), FeePlanOptions{})) != NativeFeeTransferFungible {
 		t.Fatalf("a gas-payer transfer is the same fee kind")
 	}
 }
@@ -132,7 +132,7 @@ func TestBuildMintAndBurnTxsWithTheLimitsGiven(t *testing.T) {
 		t.Fatalf("NFT burn payload = %#v", burnNft.Msg)
 	}
 	// A burn is planned for what the NFT holds; this one holds nothing.
-	if plan(t, burnNft, feeV2Config(), FeePlanOptions{Infusions: []InfusedAsset{}}).Kind != NativeFeeBurnNonFungible {
+	if onlyKind(t, plan(t, burnNft, feeV2Config(), FeePlanOptions{Infusions: []InfusedAsset{}})) != NativeFeeBurnNonFungible {
 		t.Fatalf("an NFT burn is planned as a burn")
 	}
 	gasPayerBurn := BuildBurnNonFungibleTx(BurnNonFungibleParams{From: owner, TokenID: 7, InstanceID: 42, GasPayer: payer})

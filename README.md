@@ -133,22 +133,23 @@ Carbon `Build...` helpers return validation errors for user input; `MustBuild...
 
 ## Fee planning: build, plan, sign, send
 
-Under gas model v2 every byte a transaction puts in the block is billed and every new storage row is
-escrowed, so the fee of a native operation is a function of the message and the chain's prices - and
-the SDK computes it from the message. Builders carry no prices: a message built without a `MaxGas` has
-a zero offer, which marks it as unplanned and refuses to sign. The steps are:
+Under gas model v2 the chain bills every byte a transaction puts in the block, and it escrows every
+new storage row. The fee of a native operation is therefore a function of the message and the chain's
+prices, and the SDK computes it from the message. Builders carry no prices. A message built without a
+`MaxGas` has a zero offer, which marks it as unplanned and refuses to sign. The steps are:
 
 1. **Build** the message with a builder (`carbon.BuildTransferFungibleTx`, `carbon.BuildCreateTokenTx`,
    `carbon.BuildMintPhantasmaNonFungibleTx`, ...). The builders write only the limits you pass
    (`carbon.TxLimits`).
 2. **Plan** it against the chain: `client.Fees().Plan(ctx, msg, rpc.PlanRequestOptions{})` reads the
    chain's gas config through the client (cached for a minute), recognises the operation and prices it.
-   For every operation the SDK models the bill is exact for the facts it was given; a chain-state fact
-   the message does not carry - whether the recipient already holds the token, whether the series is
-   unique - defaults to the reading that costs more, so an unstated plan is an upper bound the
-   settlement can only undercut, and the unused part of the offer is refunded. State what you know in
-   `PlanRequestOptions` to get the exact quote. A burn of an NFT is planned for what the NFT holds:
-   the client reads the NFT's address for you; the pure `carbon.PlanFees` demands the list instead.
+   For every operation the SDK models, the bill is exact for the facts it was given. Some of the
+   price depends on chain state the message does not carry. Examples are whether the recipient
+   already holds the token, and which mode a series mints in. Each such fact is taken at the value
+   that costs MORE, so an unstated plan is an upper bound the settlement can only undercut, and the
+   unused part of the offer is refunded. State what you know in `PlanRequestOptions` to get the exact
+   quote. A burn of an NFT is planned for what the NFT holds: the client reads the NFT's address for
+   you, and the pure `carbon.PlanFees` demands the list.
 3. **Sign** with every witness the message needs: `carbon.SignTxMsg(planned, keys...)` for in-memory
    keys, `carbon.SignTxMsgWith(ctx, planned, signers...)` for a `carbon.TxSigner` such as a hardware
    wallet. A gas-payer transfer takes the payer's and the owner's keys; the SDK puts them in the order
@@ -156,9 +157,9 @@ a zero offer, which marks it as unplanned and refuses to sign. The steps are:
 4. **Send** the envelope with `client.SendCarbonTransaction(ctx, hex)`.
 
 `client.SendTransaction(ctx, msg, signers, rpc.SendTransactionOptions{})` does all four in one step,
-plus a pre-flight: a token creation pays its policy fee before the chain looks at the symbol, so the
+plus a pre-flight. A token creation pays its policy fee before the chain looks at the symbol, so the
 client asks whether the symbol is taken and refuses to send unless the chain answered that it is free.
-`rpc.PreflightTransaction` reports that verdict to callers who want to decide for themselves.
+`rpc.PreflightTransaction` reports that verdict to callers that want to decide for themselves.
 
 ```go
 owner := carbon.MustBytes32FromPublicKey(keyPair.PublicKey())
@@ -183,18 +184,46 @@ if err != nil {
 }
 ```
 
+### Which fact each operation reads
+
+Only the facts an operation reads can move its price, so this table is the whole of what is worth
+stating. Every option is a `bool` whose zero value is the reading that costs MORE, so the defaults
+below are what an empty `FeePlanOptions` assumes. One storage quantum is `DataEscrowPerRow` of escrow
+plus 25 gas units of block data, and the chain's `FeeMultiplier` scales both. Balance rows of the gas
+and data tokens are free, so for those tokens `RecipientHoldsToken` changes nothing.
+
+| `NativeFeeKind` | facts it reads | what the default assumes | what the default costs |
+|---|---|---|---|
+| `NativeFeeTransferFungible` | `RecipientHoldsToken` | the recipient has no row for this token | 1 quantum |
+| `NativeFeeTransferNonFungible` | `RecipientHoldsToken` | the recipient has no row for this token | 1 quantum |
+| `NativeFeeMintFungible` | `RecipientHoldsToken`, `SupplyRowExists`, `Int64Balances` | no recipient row; the supply row was dropped and must be recreated; the resulting balance needs the widest answer | 1 quantum each, and 24 more result bytes (33 against 9) |
+| `NativeFeeBurnFungible` | `TokenBurnedBefore`, `SupplyRowExists`, `Int64Balances` | the token's burnt counter does not exist yet; the supply row must be recreated; widest answer | 1 quantum each, and 24 more result bytes |
+| `NativeFeeMintNonFungible` | `RecipientHoldsToken`, `SupplyRowExists`, `RomWithoutMetaID` | as above, plus: the ROM carries an `_i` id, which is indexed in one more row | 1 quantum each, and 1 quantum per instance for the id |
+| `NativeFeeMintPhantasmaNonFungible` | `RecipientHoldsToken`, `SupplyRowExists`, `UniqueSeries` | as above, plus: the series mints duplicates | 1 quantum each, and one query fee per instance plus one per distinct series |
+| `NativeFeeBurnNonFungible` | `TokenBurnedBefore`, `SupplyRowExists`, **`Infusions` (required)** | burnt counter does not exist; supply row must be recreated | 1 quantum each. `Infusions` has no default at all. A burn returns whatever the NFT holds, and there is no upper bound on that, so the plan demands the list and `client.Fees()` reads it from the chain. `RomWithoutMetaID` is read here too but cannot move the bill: a burn deletes more rows than it creates, so its net storage growth is zero either way |
+| `NativeFeeCreateToken` | none | nothing is assumed | the price comes entirely from the message: the symbol length, the serialized `TokenInfo`, and which keys its metadata carries |
+| `NativeFeeCreateTokenSeries` | `SeriesWithoutMetaID` | the series metadata carries an `_i` id | 1 quantum |
+| `NativeFeeRegisterName` | none | nothing is assumed | governance rows are free data; the price is the length-shifted policy fee and the envelope |
+| `NativeFeeScript` | none | 5000 work units, 512 event bytes and 4 storage quanta, per unmodelled call | a budget and never a prediction |
+
 Notes:
 
-- `carbon.SummarizeFeePlan` renders a plan in KCAL and SOUL; `plan.Apply(msg)` returns the message
+- `plan.Kinds` says which operations were priced. A `CallMulti` performs several, and each one is
+  priced and then summed, because the chain bills a batch as the sum of its calls with the envelope
+  counted once. One kind is a budget and not a formula: `carbon.NativeFeeScript`, which covers VM
+  scripts and calls the SDK does not model. Their work depends on execution.
+- `carbon.BurnedInstances(msg)` names the NFT instances a message burns, in any shape. It covers the
+  native burn types, a `Token.BurnNonFungible` call, and every such call inside a `CallMulti`. Use it
+  to tell whether `Infusions` is required. An empty answer means the list is not required.
+- `carbon.SummarizeFeePlan` renders a plan in KCAL and SOUL. `plan.Apply(msg)` returns the message
   with the plan written in when you sign yourself.
 - A message keeps a default lifetime of 45 seconds. When a person sits between building and signing,
-  set `TxLimits.Expiry` from the chain's own window: `carbon.ExpiryWithin(params.ExpiryWindow, 0)`
-  with `params, _ := client.Fees().ChainParams(ctx, false)`.
+  set `TxLimits.Expiry` from the chain's own window with `carbon.ExpiryWithin(params.ExpiryWindow, 0)`,
+  where `params, _ := client.Fees().ChainParams(ctx, false)`.
 - Calls whose witness set the caller chooses (token creation, series creation, Phantasma mints, name
-  registration) need `WitnessCount` in the plan options; `SendTransaction` and the `Build...TxAndSign`
-  helpers fill it in from the signers they are given.
-- Scripts and calls the SDK does not model are planned as a budget (`NativeFeeScript`), not a
-  formula; the node's `EstimateTransaction` gives their exact bill.
+  registration, and every batch) need `WitnessCount` in the plan options. `SendTransaction` and the
+  `Build...TxAndSign` helpers fill it in from the signers they are given.
+- The node's `EstimateTransaction` gives the exact bill of a script, which the SDK can only budget.
 - A node that refuses a request with an HTTP error and a JSON-RPC body surfaces the body as a
   `*jsonrpc.RPCError`, so `errors.As` tells the node's refusal from a transport failure.
 

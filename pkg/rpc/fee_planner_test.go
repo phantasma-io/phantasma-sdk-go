@@ -70,15 +70,18 @@ func (s *stubGasConfigSource) GetGasConfig(context.Context) (resp.GasConfigResul
 	return mainnetGasConfigResult(s.t), nil
 }
 
-// holdingsSource also knows what NFTs hold, the way a PhantasmaRPC does.
+// holdingsSource also knows what NFTs hold, the way a PhantasmaRPC does. It records the instances
+// it was asked about, because a batch must read one address per burned instance.
 type holdingsSource struct {
 	stubGasConfigSource
 	infusionReads int
+	asked         []carbon.BurnedInstance
 	holdings      []carbon.InfusedAsset
 }
 
-func (s *holdingsSource) InfusedAssets(context.Context, uint64, uint64) ([]carbon.InfusedAsset, error) {
+func (s *holdingsSource) InfusedAssets(_ context.Context, tokenID, instanceID uint64) ([]carbon.InfusedAsset, error) {
 	s.infusionReads++
+	s.asked = append(s.asked, carbon.BurnedInstance{TokenID: tokenID, InstanceID: instanceID})
 	return s.holdings, nil
 }
 
@@ -192,4 +195,41 @@ func TestFeePlannerIsOwnedByTheClientOnePerClient(t *testing.T) {
 	require.NotSame(t, api.Fees(), other.Fees())
 	copied := api
 	require.Same(t, api.Fees(), copied.Fees())
+}
+
+// A batch of burns is planned for what EVERY burned NFT holds. The planner reads one address per
+// instance, because the fee follows each returned asset separately, and it hands the union to the
+// pure planner.
+func TestFeePlannerReadsOneAddressPerBurnedInstanceOfABatch(t *testing.T) {
+	source := &holdingsSource{stubGasConfigSource: stubGasConfigSource{t: t}, holdings: []carbon.InfusedAsset{{TokenID: 1}}}
+	planner := NewFeePlanner(source, FeePlannerOptions{})
+	pub := carbon.MustBytes32(plannerTestKey(t).PublicKey())
+	burn := func(tokenID uint64, instanceIDs ...uint64) carbon.TxMsgCall {
+		return carbon.TxMsgCall{
+			ModuleID: uint32(carbon.ModuleIDToken),
+			MethodID: uint32(carbon.TokenMethodBurnNonFungible),
+			Args:     carbon.Serialize(&carbon.BurnNonFungibleArgs{TokenID: tokenID, From: pub, InstanceIDs: instanceIDs}),
+		}
+	}
+	batch := carbon.TxMsg{
+		Type:    carbon.TxTypeCallMulti,
+		Expiry:  1_787_000_000_000,
+		GasFrom: pub,
+		Payload: carbon.MustSmallString(""),
+		Msg:     &carbon.TxMsgCallMulti{Calls: []carbon.TxMsgCall{burn(9, 1, 2), burn(5, 3)}},
+	}
+
+	plan, err := planner.Plan(context.Background(), batch, PlanRequestOptions{FeePlanOptions: carbon.FeePlanOptions{WitnessCount: 1}})
+	require.NoError(t, err)
+	require.Equal(t, 3, source.infusionReads)
+	require.Equal(t, []carbon.BurnedInstance{{TokenID: 9, InstanceID: 1}, {TokenID: 9, InstanceID: 2}, {TokenID: 5, InstanceID: 3}}, source.asked)
+	require.Equal(t, []carbon.NativeFeeKind{carbon.NativeFeeBurnNonFungible, carbon.NativeFeeBurnNonFungible}, plan.Kinds)
+
+	// The three returned assets are priced once for the batch, on its first burn: one transfer plus
+	// one owner-lookup query each, which is 20 work units apiece.
+	config, err := planner.Config(context.Background(), false)
+	require.NoError(t, err)
+	empty, err := planner.PlanWith(&config, batch, carbon.FeePlanOptions{WitnessCount: 1, Infusions: []carbon.InfusedAsset{}})
+	require.NoError(t, err)
+	require.Equal(t, uint64(3*20*10_000), plan.ExpectedGasBill-empty.ExpectedGasBill)
 }

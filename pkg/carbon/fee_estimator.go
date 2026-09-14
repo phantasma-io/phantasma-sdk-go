@@ -118,136 +118,155 @@ const (
 	defaultScriptStorageQuanta  = 4
 )
 
-// NativeFeeParams are the inputs of EstimateNativeFee. Under gas model v2 every byte the
-// transaction puts in the block is billed and every new storage row is escrowed, so the inputs are
-// the sizes the chain will see: the signed envelope, the serialized structures the operation
-// stores, and the facts about existing state that decide whether a row is new.
+// NativeFeeParams are the inputs of EstimateNativeFee. Under gas model v2 the chain bills every byte
+// the transaction puts in the block and escrows every new storage row. The inputs are therefore the
+// sizes the chain will see: the signed envelope, the serialized structures the operation stores, and
+// the facts about existing state that decide whether a row is new.
 //
-// The inputs are of two kinds, and they are defaulted differently:
+// The inputs are of two kinds, and they are defaulted differently.
 //
-//   - Facts the CALLER CANNOT KNOW without reading chain state - whether the recipient already holds
-//     the token, whether a ROM carries an `_i` id, which mode a series mints in. Each is a bool
-//     whose ZERO VALUE is the reading that costs MORE, so an estimate built from the zero value is
-//     an upper bound the settlement can only undercut, never a short offer. Where the cheaper
-//     reading is the exception the field names that reading (Int64Balances, UniqueSeries,
-//     RomWithoutMetaID, SeriesWithoutMetaID) so that false still covers.
-//   - Facts carried by the MESSAGE ITSELF - the instance count, the serialized sizes, whether the
-//     token being created is non-fungible or carries `pre_burn`. These have no safe default because
-//     they are not guesses: pass them. PlanFees reads every one of them out of the message.
+//   - Facts the CALLER CANNOT KNOW without reading chain state. Examples: whether the recipient
+//     already holds the token, whether a ROM carries an `_i` id, which mode a series mints in. Each
+//     is a bool whose ZERO VALUE is the reading that costs MORE. An estimate built from the zero
+//     values is then an upper bound, and the settlement can only come out below it. Where the
+//     cheaper reading is the exception, the field names that reading, so false still covers:
+//     Int64Balances, UniqueSeries, RomWithoutMetaID, SeriesWithoutMetaID.
+//   - Facts carried by the MESSAGE ITSELF. Examples: the instance count, the serialized sizes,
+//     whether the token being created is non-fungible or carries `pre_burn`. These are not guesses,
+//     so they have no safe default. Pass them. PlanFees reads every one of them out of the message.
 type NativeFeeParams struct {
-	// EnvelopeBytes is the full signed transaction size in bytes - the envelope carried in the
-	// block. Required under gas model v2 (see EnvelopeBytes and EnvelopeBytesFor); ignored under
-	// v1, which billed only the payload note.
+	// EnvelopeBytes is the full signed transaction size in bytes. This is the envelope the block
+	// carries. Required under gas model v2 (see EnvelopeBytes and EnvelopeBytesFor). Ignored under
+	// v1, which billed the payload note alone.
 	EnvelopeBytes int
-	// Count is the instance count for NFT kinds (transferred / minted / burned instances). 0 means 1.
+	// Count is the instance count for NFT kinds (transferred, minted or burned instances). 0 means 1.
 	Count int
-	// TokenID is the token moved by a transfer / mint / burn. Balance rows of the chain's gas and
-	// data tokens are free, so with the token id known the estimate escrows nothing for them. 0 =
+	// TokenID is the token moved by a transfer, mint or burn. Balance rows of the chain's gas and
+	// data tokens are free, so with the token id known the estimate escrows nothing for them. 0 is
 	// unknown, which prices the rows as paid.
 	TokenID uint64
-	// RecipientHoldsToken: the recipient already holds this token, so its balance row exists and
-	// costs nothing. False (the default) prices a fresh row.
+	// RecipientHoldsToken says the recipient already holds this token, so its balance row exists and
+	// costs nothing. False, the default, prices a fresh row.
 	RecipientHoldsToken bool
-	// ToIsNFTAddress: the recipient is an NFT-derived address (an infusion): the chain reads that
-	// NFT's owner - one extra query fee. Transfers and every mint kind pay it; a burn has no
-	// recipient. This is a fact of the recipient's address form, not of chain state - PlanFees
-	// derives it from the message's own recipient (IsNFTAddress) - so only direct callers of this
+	// ToIsNFTAddress says the recipient is an NFT-derived address, which means an infusion. The
+	// chain reads that NFT's owner, and that costs one extra query fee. Transfers and every mint
+	// kind pay it. A burn has no recipient.
+	//
+	// This is a fact of the recipient's address form. It says nothing about chain state. PlanFees
+	// derives it from the message's own recipient with IsNFTAddress, so only direct callers of this
 	// calculator pass it.
 	ToIsNFTAddress bool
-	// Int64Balances: the token's balances fit int64 - it is not a big-fungible token. A fungible
-	// mint or burn answers with the RESULTING balance as a variable-length integer - 9 bytes while
-	// it fits int64, up to 33 for an int256 balance - and the resulting balance is chain state, so
-	// the default (false) prices the 33-byte maximum: a covering bound, refunded down. True prices
-	// the 9-byte result exactly. (The other SDKs call the opposite reading `bigFungible`.)
+	// Int64Balances says the token's balances fit int64. Such a token is not big-fungible.
+	//
+	// A fungible mint or burn answers with the RESULTING balance as a variable-length integer. That
+	// is 9 bytes while the balance fits int64, and up to 33 bytes for an int256 balance. The
+	// resulting balance is chain state, so the default, false, prices the 33-byte maximum. The offer
+	// then covers the bill and the difference is refunded. Set true for an ordinary int64 token and
+	// the estimate is exact. The other SDKs call the opposite reading `bigFungible`.
 	Int64Balances bool
-	// TokenBurnedBefore: the token has been burned before, so its burnt counter row exists. False
-	// (the default) prices the row the first burn creates.
+	// TokenBurnedBefore says the token has been burned before, so its burnt counter row exists.
+	// False, the default, prices the row the first burn creates.
 	TokenBurnedBefore bool
-	// SupplyRowExists: the token's supply-tracking row exists. The chain drops that row when its
-	// balance reaches exactly zero, so this is chain state with two absent-row edges: a
-	// limited-supply token whose entire supply is in circulation (the next burn recreates the row)
-	// and an unlimited token with nothing outstanding (the next mint recreates it). Unstated, every
-	// mint and burn prices the recreation - one more storage quantum in the bill and the escrow
-	// ceiling - so the default covers both edges; pass true for the exact quote whenever the token
-	// is not at one of them. Rows of the chain's gas and data tokens are free either way.
+	// SupplyRowExists says the token's supply-tracking row exists. The chain drops that row when its
+	// balance reaches exactly zero, so the row can be absent in two cases. A limited-supply token
+	// has its entire supply in circulation, and the next burn recreates the row. An unlimited token
+	// has nothing outstanding, and the next mint recreates it.
+	//
+	// While this is false, every mint and burn prices the recreation. That is one more storage
+	// quantum in the bill and in the escrow ceiling, and it covers both cases. Set true for the
+	// exact quote whenever the token is in neither of them. Rows of the chain's gas and data tokens
+	// are free either way.
 	SupplyRowExists bool
-	// Infusions is what the burned NFTs hold at their own addresses (BurnNonFungible), one entry
-	// per asset per burned instance. The burn returns every one of them to the burner, and the
-	// chain charges for each: a transfer fee plus the owner-lookup query of the NFT-address source
-	// per fungible token, an instance query plus a transfer per instance plus that lookup per NFT
-	// token, and the burner's balance row of a returned token the burner does not hold. This is
-	// chain state the message does not carry, and it has no costlier bound - an NFT can hold any
-	// number of assets - so nothing is assumed: nil prices an empty address (direct callers of this
-	// calculator state what they know), while PlanFees demands the list and the RPC-side planner
+	// Infusions is what the burned NFTs hold at their own addresses (BurnNonFungible). There is one
+	// entry per asset per burned instance.
+	//
+	// The burn returns every one of them to the burner, and the chain charges for each. A fungible
+	// token costs a transfer fee plus the owner-lookup query of the NFT-address source. An NFT token
+	// costs an instance query, a transfer per instance, and that same lookup. A returned token the
+	// burner does not hold also costs the burner's new balance row.
+	//
+	// This is chain state that the message does not carry, and an NFT can hold any number of assets,
+	// so there is no costlier bound to assume. Nil prices an empty address, because a direct caller
+	// of this calculator states what it knows. PlanFees demands the list, and the RPC-side planner
 	// reads it from the chain.
 	Infusions []InfusedAsset
-	// SymbolLength is the token symbol length in characters (CreateToken). 0 = no symbol.
+	// SymbolLength is the token symbol length in characters (CreateToken). 0 is no symbol.
 	SymbolLength int
-	// TokenInfoBytes is the serialized TokenInfo length (CreateToken) - the Call arguments; it
-	// becomes the token-info row.
+	// TokenInfoBytes is the serialized TokenInfo length (CreateToken). These are the Call arguments,
+	// and they become the token-info row.
 	TokenInfoBytes int
-	// NonFungible: the token being created is non-fungible (CreateToken): one more row, the series counter.
+	// NonFungible says the token being created is non-fungible (CreateToken). It costs one more row,
+	// the series counter.
 	NonFungible bool
-	// HasPreBurn: the token metadata carries `pre_burn` (CreateToken): the burnt counter row is created at once.
+	// HasPreBurn says the token metadata carries `pre_burn` (CreateToken). The burnt counter row is
+	// then created at once.
 	HasPreBurn bool
-	// HasInflationSchedule: the token metadata carries an inflation schedule (CreateToken): the
-	// next-inflation row is created.
+	// HasInflationSchedule says the token metadata carries an inflation schedule (CreateToken). The
+	// next-inflation row is then created.
 	HasInflationSchedule bool
-	// HasStakingOrganisation: the token metadata names a staking organisation (CreateToken): the
-	// creation looks the organisation up, one query fee.
+	// HasStakingOrganisation says the token metadata names a staking organisation (CreateToken). The
+	// creation looks that organisation up, which costs one query fee.
 	HasStakingOrganisation bool
-	// HasStakingRewardToken: the token metadata names a staking reward token (CreateToken): the
-	// creation reads that token's info, one query fee.
+	// HasStakingRewardToken says the token metadata names a staking reward token (CreateToken). The
+	// creation reads that token's info, which costs one query fee.
 	HasStakingRewardToken bool
-	// SeriesInfoBytes is the serialized SeriesInfo length (CreateTokenSeries) - the Call arguments
-	// after the token id.
+	// SeriesInfoBytes is the serialized SeriesInfo length (CreateTokenSeries). These are the Call
+	// arguments after the token id.
 	SeriesInfoBytes int
-	// SeriesWithoutMetaID: the series metadata carries no `_i` id (CreateTokenSeries), so no
-	// meta-id lookup row is created. Schema-encoded like the ROM, so the default (false) prices the
-	// row that may be billed. (The other SDKs call the opposite reading `seriesHasMetaId`.)
+	// SeriesWithoutMetaID says the series metadata carries no `_i` id (CreateTokenSeries), so no
+	// meta-id lookup row is created. The metadata is schema-encoded like the ROM, so a caller
+	// holding only the bytes cannot tell. The default, false, pays for the row. The other SDKs call
+	// the opposite reading `seriesHasMetaId`.
 	SeriesWithoutMetaID bool
 	// NameLength is the registered name length in characters (RegisterName). Required for that kind.
 	NameLength int
-	// ROMBytes is the ROM size per minted or burned instance (MintNonFungible / BurnNonFungible: as
-	// stored; MintPhantasmaNonFungible: the public ROM): one entry per instance, or a single entry
-	// that applies to every instance. Nil = 0 bytes.
+	// ROMBytes is the ROM size per minted or burned instance (MintNonFungible and BurnNonFungible:
+	// as stored; MintPhantasmaNonFungible: the public ROM). It takes one entry per instance, or a
+	// single entry that applies to every instance. Nil is 0 bytes.
 	ROMBytes []int
-	// RAMBytes is the RAM size per instance, in the same shape as ROMBytes. Nil = no RAM row.
+	// RAMBytes is the RAM size per instance, in the same shape as ROMBytes. Nil is no RAM row.
 	RAMBytes []int
-	// RomWithoutMetaID: the raw ROM carries no `_i` id, so the chain indexes no meta-id row
-	// (MintNonFungible / BurnNonFungible). The ROM is schema-encoded, so a caller holding only the
-	// bytes cannot tell, and the default (false) assumes the id - on a mint that is the reading
-	// which escrows for the row, and on a burn it is the reading that mirrors what the mint
-	// created. The burn does not PRICE on it either way (see
-	// NativeFeeEstimate.DeletedStorageQuanta); a Phantasma mint always has one and ignores this
-	// input. (The other SDKs call the opposite reading `romHasMetaId`.)
+	// RomWithoutMetaID says the raw ROM carries no `_i` id, so the chain indexes no meta-id row
+	// (MintNonFungible and BurnNonFungible). The ROM is schema-encoded, so a caller holding only the
+	// bytes cannot tell.
+	//
+	// The default is false, which assumes the id. On a mint that is the reading which escrows for
+	// the row. On a burn it is the reading that mirrors what the mint created. A burn never prices
+	// on this fact either way (see NativeFeeEstimate.DeletedStorageQuanta). A Phantasma mint always
+	// has such an id and ignores this input. The other SDKs call the opposite reading `romHasMetaId`.
 	RomWithoutMetaID bool
-	// UniqueSeries: the series mints unique NFTs (MintPhantasmaNonFungible). A duplicated series
+	// UniqueSeries says the series mints unique NFTs (MintPhantasmaNonFungible). A duplicated series
 	// costs one more query fee per instance than a unique one, plus one per distinct series (see
 	// DistinctSeriesCount). A call whose instances mix duplicated and unique series is priced as if
 	// every instance were duplicated.
 	//
-	// The default (false) prices the duplicated mode: a series' mode is chain state the message
-	// does not carry, so the costlier reading is the only safe one - a duplicated mint priced as
-	// unique is short by exactly those query fees, and the planner offers the bill with no
-	// headroom, so it aborts. Set true only when the series is known to be unique - the saving is a
-	// few query fees. (The other SDKs call the opposite reading `duplicatedSeries`.)
+	// The default, false, prices the duplicated mode. A series' mode is chain state that the message
+	// does not carry, so only the costlier reading is safe. A duplicated mint priced as unique is
+	// short by exactly those query fees, and the planner offers the bill with no headroom, so the
+	// transaction aborts. Set true only when the series is known to be unique. The saving is a few
+	// query fees. The other SDKs call the opposite reading `duplicatedSeries`.
 	UniqueSeries bool
 	// DistinctSeriesCount is how many distinct series a duplicated Phantasma mint writes into
-	// (MintPhantasmaNonFungible, duplicated mode). The chain reads each series' supply once per
-	// transaction, not once per instance, so this is the count of distinct series ids in the call -
-	// never more than Count. 0 means 1. Ignored for a unique series, which does not read the
+	// (MintPhantasmaNonFungible in duplicated mode). The chain reads each series' supply once per
+	// transaction, not once per instance, so this is the count of distinct series ids in the call.
+	// It is never more than Count. 0 means 1. Ignored for a unique series, which does not read the
 	// supply at all.
 	DistinctSeriesCount int
-	// PayloadBytes is the user payload attached to the tx (billed under gas model v1 only).
+	// PayloadBytes is the user payload attached to the transaction. Billed under gas model v1 only.
 	PayloadBytes int
-	// ScriptUnitsAllowance is the VM work-unit allowance for the Script kind. 0 means the default
-	// of 5000, which exceeds every script seen in mainnet history (max 3392 units) with margin.
+	// ScriptUnitsAllowance is the VM work-unit allowance for the Script kind. 0 means the default of
+	// 5000, which exceeds every script seen in mainnet history (max 3392 units) with margin.
+	//
+	// In a CallMulti the allowance counts once per unmodelled call, because each of them can do that
+	// much work. A batch of calls the model does not price therefore offers several times what it
+	// will spend. The difference is refunded, and a caller who knows the calls can bring the offer
+	// down with this field.
 	ScriptUnitsAllowance uint64
 	// ScriptEventBytes is the event-bytes allowance for the Script kind (Notify payloads count as
-	// block data). 0 means the default of 512.
+	// block data). 0 means the default of 512, per unmodelled call like ScriptUnitsAllowance.
 	ScriptEventBytes int
-	// ScriptStorageQuanta is the new-storage allowance for the Script kind. 0 means the default of 4.
+	// ScriptStorageQuanta is the new-storage allowance for the Script kind. 0 means the default of
+	// 4, per unmodelled call like ScriptUnitsAllowance.
 	ScriptStorageQuanta int
 }
 
@@ -279,9 +298,9 @@ type FeeQuote struct {
 	// MaxData is the storage-escrow ceiling (TxMsg.MaxData): every new row priced at the current
 	// row price.
 	MaxData uint64
-	// ExpectedGasBill is the bill the chain formula yields for exactly the provided inputs - exact
-	// for every native operation when the inputs describe the transaction and the state facts are
-	// right. For the Script kind it is the budgeted allowance, not a prediction.
+	// ExpectedGasBill is the bill the chain formula yields for exactly the provided inputs. It is
+	// exact for every native operation when the inputs describe the transaction and the state facts
+	// are right. For the Script kind it is the budgeted allowance, and the chain settles below it.
 	//
 	// One caveat on "exact": the chain scales each charge as it is made and adds the results, while
 	// this calculator scales their sum. The two agree while FeeShift is zero, which is the case on
@@ -302,8 +321,8 @@ type NativeFeeEstimate struct {
 	//
 	// Informational. It does not enter the bill: MaxData covers the rows an operation CREATES, and
 	// the block-data term uses the net growth, which an operation that deletes more than it creates
-	// floors at zero either way. A burn's figure is therefore a lower bound - the stored ROM is
-	// chain state the message does not carry - and nothing depends on tightening it.
+	// floors at zero either way. A burn's figure is a lower bound, because the stored ROM is chain
+	// state that the message does not carry. Nothing depends on tightening it.
 	DeletedStorageQuanta int
 }
 
@@ -317,46 +336,110 @@ type operationModel struct {
 	deletedQuanta int
 }
 
+// NativeFeePart is one operation of a batched message: the kind it is priced as and the inputs it
+// is priced from. See EstimateNativeFeeBatch.
+type NativeFeePart struct {
+	Kind   NativeFeeKind
+	Params NativeFeeParams
+}
+
+// NativeFeeTransactionParams are the estimate inputs that belong to the transaction itself. No
+// operation inside it owns them, because the block carries one envelope however many operations the
+// message performs.
+type NativeFeeTransactionParams struct {
+	// EnvelopeBytes is the full signed transaction size. Required under gas model v2.
+	EnvelopeBytes int
+	// PayloadBytes is the user payload attached to the transaction. Billed under gas model v1 only.
+	PayloadBytes int
+}
+
 // EstimateNativeFee is the offline fee calculator: the exact gas bill and storage escrow of a
 // native operation under both gas models (selected by GasConfig.Version), reproducing the chain's
 // own settlement arithmetic and the gas each contract path charges. Any change to those formulas
 // ships as a new gas-model version, never silently, which is what makes an offline calculation safe.
 func EstimateNativeFee(kind NativeFeeKind, config *GasConfig, params NativeFeeParams) (NativeFeeEstimate, error) {
+	return EstimateNativeFeeBatch(
+		[]NativeFeePart{{Kind: kind, Params: params}},
+		config,
+		NativeFeeTransactionParams{EnvelopeBytes: params.EnvelopeBytes, PayloadBytes: params.PayloadBytes},
+	)
+}
+
+// EstimateNativeFeeBatch returns the fee of a message that performs SEVERAL operations in one
+// transaction. That message is a TxMsgCallMulti. The chain runs its calls in a plain loop, with no
+// per-call surcharge and no batch dispatch cost. It accumulates one gas bill, one result buffer and
+// one change set over the whole transaction, and it bills the envelope once. A batch therefore costs
+// the sum of its parts over work, policy fee, result bytes and rows, settled once.
+//
+// Rows are counted per part. Two parts that create the SAME row count it twice. Two burns of one
+// token both count its burnt counter, and two transfers into one fresh address both count its
+// balance row.
+//
+// Carrying "an earlier part already created it" forward is unsound in the direction that matters. A
+// burn that empties a supply to exactly zero deletes the supply row again, so a later mint would be
+// priced short, abort and be billed. Counting twice raises the escrow ceiling alone, and that is
+// refunded.
+func EstimateNativeFeeBatch(parts []NativeFeePart, config *GasConfig, transaction NativeFeeTransactionParams) (NativeFeeEstimate, error) {
 	if config == nil {
 		return NativeFeeEstimate{}, fmt.Errorf("EstimateNativeFee: config is nil")
 	}
-	count := params.Count
+	models := make([]operationModel, len(parts))
+	for i, part := range parts {
+		model, err := partModel(part, config)
+		if err != nil {
+			return NativeFeeEstimate{}, err
+		}
+		models[i] = model
+	}
+	return settle(models, config, transaction)
+}
+
+// partModel is the model of one operation, with the input check that belongs to every kind. It is
+// split out so the single-operation and the batch entry points build their parts the same way.
+func partModel(part NativeFeePart, config *GasConfig) (operationModel, error) {
+	count := part.Params.Count
 	if count == 0 {
 		count = 1
 	}
 	if count < 0 {
-		return NativeFeeEstimate{}, fmt.Errorf("EstimateNativeFee: Count must be a positive integer")
+		return operationModel{}, fmt.Errorf("EstimateNativeFee: Count must be a positive integer")
 	}
-	v2 := config.HasGasModelV2()
-	model, err := operationModelFor(kind, config, params, count)
-	if err != nil {
-		return NativeFeeEstimate{}, err
+	return operationModelFor(part.Kind, config, part.Params, count)
+}
+
+// settle turns the operations a transaction performs into its bill, offer and escrow ceiling. One
+// transaction is settled once. The work, policy fees, result bytes and rows add up. The envelope is
+// counted once. The fee scaling and the minimum-bill floor apply to the total. The chain does the
+// same with the counters it accumulates while the transaction runs.
+func settle(models []operationModel, config *GasConfig, transaction NativeFeeTransactionParams) (NativeFeeEstimate, error) {
+	var total operationModel
+	for _, model := range models {
+		total.workUnits = saturatingAdd(total.workUnits, model.workUnits)
+		total.policyFee = saturatingAdd(total.policyFee, model.policyFee)
+		total.resultBytes += model.resultBytes
+		total.newQuanta += model.newQuanta
+		total.deletedQuanta += model.deletedQuanta
 	}
 	// Only the net growth of paid storage is block data; deleted rows are refunded, not billed.
-	netQuanta := model.newQuanta - model.deletedQuanta
+	netQuanta := total.newQuanta - total.deletedQuanta
 	if netQuanta < 0 {
 		netQuanta = 0
 	}
 
 	var expected, maxGas uint64
-	if v2 {
-		if params.EnvelopeBytes == 0 {
+	if config.HasGasModelV2() {
+		if transaction.EnvelopeBytes == 0 {
 			return NativeFeeEstimate{}, fmt.Errorf("EstimateNativeFee: EnvelopeBytes is required under gas model v2")
 		}
-		if params.EnvelopeBytes < 0 {
+		if transaction.EnvelopeBytes < 0 {
 			return NativeFeeEstimate{}, fmt.Errorf("EstimateNativeFee: EnvelopeBytes must not be negative")
 		}
 		// v2: bill = mulShift(work + blockData * 25, mult, shift) + policyFee, floored at
 		// MinimumGasBill, where blockData = envelope + net storage quanta + Call result bytes.
-		blockData := uint64(params.EnvelopeBytes + netQuanta + model.resultBytes)
+		blockData := uint64(transaction.EnvelopeBytes + netQuanta + total.resultBytes)
 		byteUnits := saturatingMul(blockData, GasModelV2UnitsPerBlockDataByte)
-		bill := mulShift(saturatingAdd(model.workUnits, byteUnits), config.FeeMultiplier, config.FeeShift)
-		bill = saturatingAdd(bill, model.policyFee)
+		bill := mulShift(saturatingAdd(total.workUnits, byteUnits), config.FeeMultiplier, config.FeeShift)
+		bill = saturatingAdd(bill, total.policyFee)
 		expected = bill
 		if expected < config.MinimumGasBill {
 			expected = config.MinimumGasBill
@@ -366,14 +449,14 @@ func EstimateNativeFee(kind NativeFeeKind, config *GasConfig, params NativeFeePa
 			maxGas = config.MinimumGasOffer
 		}
 	} else {
-		if params.PayloadBytes < 0 {
+		if transaction.PayloadBytes < 0 {
 			return NativeFeeEstimate{}, fmt.Errorf("EstimateNativeFee: PayloadBytes must not be negative")
 		}
 		// v1: bill = (work * mult >> shift) + blockData * GasFeePerByte, where blockData = payload +
 		// Call result bytes + net storage quanta; no envelope term, no floor. The v1 product prices
 		// ride the work term (see operationModelFor).
-		work := mulShift(model.workUnits, config.FeeMultiplier, config.FeeShift)
-		blockData := uint64(params.PayloadBytes + model.resultBytes + netQuanta)
+		work := mulShift(total.workUnits, config.FeeMultiplier, config.FeeShift)
+		blockData := uint64(transaction.PayloadBytes + total.resultBytes + netQuanta)
 		expected = saturatingAdd(work, saturatingMul(blockData, config.GasFeePerByte))
 		// Offer shape mirrors the node's own test agent: a 2x minimum-offer pad plus a flat 1 KiB
 		// block-data allowance on top of the work term.
@@ -388,11 +471,11 @@ func EstimateNativeFee(kind NativeFeeKind, config *GasConfig, params NativeFeePa
 	return NativeFeeEstimate{
 		FeeQuote: FeeQuote{
 			MaxGas:          maxGas,
-			MaxData:         saturatingMul(uint64(model.newQuanta), config.DataEscrowPerRow),
+			MaxData:         saturatingMul(uint64(total.newQuanta), config.DataEscrowPerRow),
 			ExpectedGasBill: expected,
 		},
-		NewStorageQuanta:     model.newQuanta,
-		DeletedStorageQuanta: model.deletedQuanta,
+		NewStorageQuanta:     total.newQuanta,
+		DeletedStorageQuanta: total.deletedQuanta,
 	}, nil
 }
 
@@ -404,9 +487,9 @@ func EstimateNativeFee(kind NativeFeeKind, config *GasConfig, params NativeFeePa
 // length-prefixed array of 32-byte address plus 64-byte signature entries.
 //
 // witnessCount has no default on purpose. A fee kind does not distinguish a gas-payer message,
-// which carries two signatures, from the plain form that carries one - both are the same kind - so
-// a default of one would silently size a two-signature envelope as a one-signature envelope and
-// under-offer the transaction by 64 bytes.
+// which carries two signatures, from the plain form that carries one. Both are the same kind. A
+// default of one would size a two-signature envelope as a one-signature envelope and under-offer the
+// transaction by 64 bytes.
 func EnvelopeBytesFor(kind NativeFeeKind, serializedMessageLength int, witnessCount int) (int, error) {
 	if serializedMessageLength < 0 {
 		return 0, fmt.Errorf("EnvelopeBytesFor: serializedMessageLength must not be negative")
@@ -419,8 +502,8 @@ func EnvelopeBytesFor(kind NativeFeeKind, serializedMessageLength int, witnessCo
 		NativeFeeMintNonFungible, NativeFeeBurnFungible, NativeFeeBurnNonFungible:
 		return serializedMessageLength + NativeSignatureBytes*witnessCount, nil
 	default:
-		// CreateToken / CreateTokenSeries / MintPhantasmaNonFungible / RegisterName ride
-		// TxTypeCall; Script rides TxTypePhantasma - both carry the witness array form.
+		// CreateToken, CreateTokenSeries, MintPhantasmaNonFungible and RegisterName ride TxTypeCall.
+		// Script rides TxTypePhantasma. Both carry the witness array form.
 		return serializedMessageLength + 4 + WitnessArrayEntryBytes*witnessCount, nil
 	}
 }
@@ -535,11 +618,13 @@ func operationModelFor(kind NativeFeeKind, config *GasConfig, params NativeFeePa
 				quanta += quantaOf(nftRAMRowOverhead + rams[i])
 			}
 		}
-		// Per instance: the mint itself, the series lookup by meta id, and the token-info read the
-		// series-mode check performs. A duplicated series reads the token info a SECOND time per
-		// instance, to pick up the series' shared ROM, and reads that series' supply once per
-		// distinct series in the call - the chain remembers the supply it already read, so the
-		// supply fee does not scale with the instance count the way the other three do.
+		// Per instance the chain charges the mint itself, the series lookup by meta id, and the
+		// token-info read that the series-mode check performs.
+		//
+		// A duplicated series reads the token info a SECOND time per instance, to pick up the
+		// series' shared ROM. It also reads that series' supply once per distinct series in the
+		// call. The chain remembers a supply it has already read, so the supply fee does not scale
+		// with the instance count the way the other three do.
 		queriesPerInstance := uint64(3)
 		var seriesSupplyQueries uint64
 		if params.UniqueSeries {
@@ -572,8 +657,8 @@ func operationModelFor(kind NativeFeeKind, config *GasConfig, params NativeFeePa
 		// recreated. Each instance's infusion sweep reads the NFT address balances twice, and
 		// whatever the sweep finds is returned to the burner and charged as the transfers it takes
 		// (see returnedAssets). The deleted rows mirror what the mint created, which is why the
-		// meta-id row is counted the same way here - but see DeletedStorageQuanta: on a burn this
-		// total is reported, never billed.
+		// meta-id row is counted the same way here. On a burn this total is reported and never
+		// billed, see DeletedStorageQuanta.
 		deleted := 0
 		for i := 0; i < count; i++ {
 			deleted += quantaOf(nftInstanceRowOverhead+roms[i]) + 2
@@ -687,10 +772,10 @@ func operationModelFor(kind NativeFeeKind, config *GasConfig, params NativeFeePa
 	}
 }
 
-// distinctSeries is the number of distinct series a duplicated mint touches, defaulting to one.
-// More series than instances is impossible - every series in the call is written into by at least
-// one instance - and catching it here turns a caller's bookkeeping slip into an error instead of
-// an over-offer nobody notices.
+// distinctSeries is the number of distinct series a duplicated mint touches. The default is one.
+// More series than instances is impossible, because at least one instance writes into every series
+// in the call. The check turns a caller's bookkeeping slip into an error. Without it the slip
+// becomes an over-offer that nobody notices.
 func distinctSeries(params NativeFeeParams, count int) (int, error) {
 	distinct := params.DistinctSeriesCount
 	if distinct == 0 {
@@ -703,13 +788,16 @@ func distinctSeries(params NativeFeeParams, count int) (int, error) {
 }
 
 // returnedAssets is what burning the NFTs gives back to the burner, priced as the transfers the
-// chain performs: per fungible token one transfer plus the owner lookup of the NFT-address source;
-// per NFT token one instance query, one transfer per instance and that same lookup. Rows: a balance
-// row of a token the burner does not hold is created (paid unless the token is the gas or data
-// token, which only the id can tell - an unknown id is priced as paid), every returned instance
-// moves its lookup row, and the NFT address's own rows are deleted. The deletions always match or
-// exceed the creations, so the returns never add block data; they add work, and rows to the escrow
-// ceiling.
+// chain performs. A fungible token costs one transfer plus the owner lookup of the NFT-address
+// source. An NFT token costs one instance query, one transfer per instance, and that same lookup.
+//
+// Rows: a returned token the burner does not hold creates a balance row. That row is paid unless the
+// token is the gas or data token, and only the id tells which token it is, so an unknown id is
+// priced as paid. Every returned instance moves its lookup row, and the NFT address's own rows are
+// deleted.
+//
+// The deletions always match or exceed the creations, so the returns never add block data. They add
+// work, and they add rows to the escrow ceiling.
 func returnedAssets(params NativeFeeParams, config *GasConfig) (operationModel, error) {
 	var model operationModel
 	for _, asset := range params.Infusions {
@@ -811,8 +899,8 @@ func symbolShift(length int, maxLength byte, paramName string) (uint, error) {
 	if maxLength != 0 && shift >= int(maxLength) {
 		return 0, fmt.Errorf("EstimateNativeFee: %s %d exceeds the chain maximum %d", paramName, length, maxLength)
 	}
-	// Refusing beats guessing: see maxPriceableLength. The transaction may well be admitted - this
-	// says only that no honest price can be quoted for it offline.
+	// The calculator refuses instead of guessing, see maxPriceableLength. The transaction may well
+	// be admitted. This says only that no honest price can be quoted for it offline.
 	if length > maxPriceableLength {
 		return 0, fmt.Errorf("EstimateNativeFee: %s %d is longer than %d and cannot be priced offline", paramName, length, maxPriceableLength)
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/phantasma-io/phantasma-sdk-go/pkg/carbon"
 	"github.com/phantasma-io/phantasma-sdk-go/pkg/rpc"
@@ -35,7 +36,11 @@ func planCarbonTransferFee(to string) {
 		return
 	}
 	summary := carbon.SummarizeFeePlan(plan)
-	fmt.Printf("Operation: %s, signed size %d bytes\n", plan.Kind, plan.EnvelopeBytes)
+	operations := make([]string, len(plan.Kinds))
+	for i, kind := range plan.Kinds {
+		operations[i] = kind.String()
+	}
+	fmt.Printf("Operations: %s, signed size %d bytes\n", strings.Join(operations, ", "), plan.EnvelopeBytes)
 	fmt.Printf("Gas bill: %s KCAL (offer %s KCAL)\n", summary.GasBill, summary.GasOffer)
 	fmt.Printf("Storage deposit ceiling: %s SOUL (%d new rows)\n", summary.StorageCeiling, plan.NewStorageQuanta)
 	fmt.Println("Nothing was signed or sent.")

@@ -10,8 +10,8 @@ import (
 	resp "github.com/phantasma-io/phantasma-sdk-go/pkg/rpc/response"
 )
 
-// GasConfigSource is where a planner reads the chain's gas config from - a PhantasmaRPC, or anything
-// shaped like one.
+// GasConfigSource is where a planner reads the chain's gas config from. A PhantasmaRPC is one, and
+// so is anything shaped like one.
 type GasConfigSource interface {
 	GetGasConfig(ctx context.Context) (resp.GasConfigResult, error)
 }
@@ -42,7 +42,7 @@ type PlanRequestOptions struct {
 // carbon.GasConfig: they describe the node's admission rules rather than its prices, and arrive in
 // the same getGasConfig answer.
 type ChainFeeParams struct {
-	// ExpiryWindow is the longest lifetime the chain admits for a transaction - it refuses an
+	// ExpiryWindow is the longest lifetime the chain admits for a transaction. The chain refuses an
 	// expiry at or beyond now + ExpiryWindow. Feed it to carbon.ExpiryWithin when a person sits
 	// between building a transaction and signing it.
 	ExpiryWindow time.Duration
@@ -119,38 +119,38 @@ func (p *FeePlanner) Plan(ctx context.Context, msg carbon.TxMsg, options PlanReq
 	return carbon.PlanFees(msg, &config, planOptions)
 }
 
-// PlanWith plans a message against a config the caller already holds - no network, no cache.
+// PlanWith plans a message against a config the caller already holds. It touches no network and no
+// cache.
 func (p *FeePlanner) PlanWith(config *carbon.GasConfig, msg carbon.TxMsg, options carbon.FeePlanOptions) (carbon.FeePlan, error) {
 	return carbon.PlanFees(msg, config, options)
 }
 
-// withInfusions fills in what a burned NFT holds. A burn returns whatever the NFT's own address
+// withInfusions fills in what the burned NFTs hold. A burn returns whatever the NFT's own address
 // holds, and the chain charges for each returned asset. That set is chain state the message does
-// not carry and has no costlier bound, so the pure planner demands it; here, with a chain to ask,
-// it is read unless the caller stated it (an empty list states that the NFT holds nothing).
+// not carry, and it has no costlier bound, so the pure planner demands it. Here there is a chain to
+// ask, so it is read unless the caller stated it. An empty list states that the NFTs hold nothing.
+//
+// A message may burn several instances. A wallet burning a selection sends a CallMulti of burns.
+// Each instance is read at its own address, because the fee follows every returned asset separately.
 func (p *FeePlanner) withInfusions(ctx context.Context, msg carbon.TxMsg, options carbon.FeePlanOptions) (carbon.FeePlanOptions, error) {
 	if options.Infusions != nil {
 		return options, nil
 	}
-	var tokenID, instanceID uint64
-	switch burn := msg.Msg.(type) {
-	case *carbon.TxMsgBurnNonFungible:
-		tokenID, instanceID = burn.TokenID, burn.InstanceID
-	case *carbon.TxMsgBurnNonFungibleGasPayer:
-		tokenID, instanceID = burn.TokenID, burn.InstanceID
-	default:
+	burned := carbon.BurnedInstances(msg)
+	if len(burned) == 0 {
 		return options, nil
 	}
 	source, ok := p.source.(InfusionSource)
 	if !ok {
 		return options, fmt.Errorf("this planner's source cannot read what a burned NFT holds: set Infusions (empty when it holds nothing) or plan through a PhantasmaRPC")
 	}
-	infusions, err := source.InfusedAssets(ctx, tokenID, instanceID)
-	if err != nil {
-		return options, fmt.Errorf("reading what the burned NFT holds: %w", err)
-	}
-	if infusions == nil {
-		infusions = []carbon.InfusedAsset{}
+	infusions := []carbon.InfusedAsset{}
+	for _, instance := range burned {
+		held, err := source.InfusedAssets(ctx, instance.TokenID, instance.InstanceID)
+		if err != nil {
+			return options, fmt.Errorf("reading what the burned NFT holds: %w", err)
+		}
+		infusions = append(infusions, held...)
 	}
 	options.Infusions = infusions
 	return options, nil
