@@ -41,7 +41,11 @@ func planCarbonTransferFee(to string) {
 		operations[i] = kind.String()
 	}
 	fmt.Printf("Operations: %s, signed size %d bytes\n", strings.Join(operations, ", "), plan.EnvelopeBytes)
-	fmt.Printf("Gas bill: %s KCAL (offer %s KCAL)\n", summary.GasBill, summary.GasOffer)
+	if plan.Exact {
+		fmt.Printf("Gas bill: %s KCAL (offer %s KCAL)\n", summary.GasBill, summary.GasOffer)
+	} else {
+		fmt.Printf("Gas bill: up to %s KCAL (offer %s KCAL)\n", summary.GasBill, summary.GasOffer)
+	}
 	fmt.Printf("Storage deposit ceiling: %s SOUL (%d new rows)\n", summary.StorageCeiling, plan.NewStorageQuanta)
 	fmt.Println("Nothing was signed or sent.")
 }

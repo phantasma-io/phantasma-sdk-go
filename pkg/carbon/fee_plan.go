@@ -66,6 +66,21 @@ type FeePlan struct {
 	// This field says what was priced. How firm the number is, Exact answers. That field accounts
 	// for both causes: a budgeted part, and a state fact the plan had to assume.
 	Kinds []NativeFeeKind
+	// Exact is true when this bill is a prediction of the settlement, false when it is an upper
+	// bound on it. A wallet showing a fee reads this one field to choose between "0.0073 KCAL" and
+	// "up to 0.0073 KCAL".
+	//
+	// The field is false in two cases. A chain-state fact was left at its costlier reading and that
+	// reading decided part of the price. Or some part of the message had to be budgeted.
+	//
+	// A Go bool cannot say "unstated". Its zero value IS the costlier reading, so a caller that
+	// states the costlier value and a caller that states nothing arrive here the same way, and both
+	// get a bound. Stating a costlier fact buys nothing, so nothing is lost by that.
+	//
+	// Int64Balances is the one field whose stated value is also flipped. It claims nothing about
+	// chain state: false asks the model to price the widest answer a variable-length balance can
+	// have. A plan that rests on it reports false however it was arrived at.
+	Exact bool
 	// EnvelopeBytes is the signed size the plan was computed for. These are the bytes the block
 	// will carry.
 	EnvelopeBytes int
@@ -160,14 +175,63 @@ func PlanFees(msg TxMsg, config *GasConfig, options FeePlanOptions) (FeePlan, er
 		return FeePlan{}, err
 	}
 	kinds := make([]NativeFeeKind, len(parts))
+	budgeted := false
 	for i, part := range parts {
 		kinds[i] = part.Kind
+		if part.Kind == NativeFeeScript {
+			budgeted = true
+		}
+	}
+	exact := !budgeted
+	if exact {
+		assumed, err := assumptionsMattered(msg, config, options, transaction, estimate)
+		if err != nil {
+			return FeePlan{}, err
+		}
+		exact = !assumed
 	}
 	return FeePlan{
 		NativeFeeEstimate: estimate,
 		Kinds:             kinds,
+		Exact:             exact,
 		EnvelopeBytes:     envelopeBytes,
 	}, nil
+}
+
+// assumptionsMattered reports whether a fact left at its costlier reading changed this quote.
+//
+// The message is priced a second time, with every state fact at its CHEAPER reading. The two quotes
+// are then compared. If they agree, the costlier readings decided nothing and the bill is a
+// prediction.
+//
+// The question is asked this way to keep ONE definition of which facts an operation reads: the
+// operation models themselves. A list written here would drift from them as the models change.
+//
+// The answer is also per message, not per kind. That matters. A gas-token transfer does not depend
+// on RecipientHoldsToken at all, because the chain's own rows are free. A plan that reported the
+// fact as assumed would send every ordinary transfer to the "up to" branch.
+//
+// Infusions is not flipped. It has no cheaper reading, and the planner demands it.
+func assumptionsMattered(msg TxMsg, config *GasConfig, options FeePlanOptions, transaction NativeFeeTransactionParams, quoted NativeFeeEstimate) (bool, error) {
+	cheapest := options
+	cheapest.RecipientHoldsToken = true
+	cheapest.TokenBurnedBefore = true
+	cheapest.SupplyRowExists = true
+	cheapest.Int64Balances = true
+	cheapest.RomWithoutMetaID = true
+	cheapest.SeriesWithoutMetaID = true
+	cheapest.UniqueSeries = true
+	parts, err := describe(msg, cheapest)
+	if err != nil {
+		return false, err
+	}
+	cheaper, err := EstimateNativeFeeBatch(parts, config, transaction)
+	if err != nil {
+		return false, err
+	}
+	return cheaper.ExpectedGasBill != quoted.ExpectedGasBill ||
+		cheaper.MaxGas != quoted.MaxGas ||
+		cheaper.MaxData != quoted.MaxData, nil
 }
 
 // describe recognises the operations a message performs and reads their facts out of the message.
