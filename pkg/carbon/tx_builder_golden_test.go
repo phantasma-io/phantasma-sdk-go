@@ -32,6 +32,30 @@ func TestCarbonTxBuilderGoldenVectors(t *testing.T) {
 	}
 }
 
+// TestCarbonTxTruncatedMessagesAreRefused checks that no prefix of a valid message parses.
+//
+// A prefix cuts a field the reader still needs, so a reader that cannot report the end of the
+// stream accepts it and hands back fields it never read. The C++ SDK had that defect and this is
+// the test that found it. A signed case carries a signature after the message, so a prefix of one
+// can be a whole message and is not a truncation.
+func TestCarbonTxTruncatedMessagesAreRefused(t *testing.T) {
+	for _, row := range carbonTxBuilderFixtureRows(t) {
+		caseID, expectedHex := row[0], row[2]
+		if strings.HasPrefix(caseID, "signed_") {
+			continue
+		}
+		data, err := hex.DecodeString(expectedHex)
+		if err != nil {
+			t.Fatalf("%s bad fixture hex: %v", caseID, err)
+		}
+		for length := 0; length < len(data); length++ {
+			if _, err := Deserialize(data[:length], &TxMsg{}); err == nil {
+				t.Fatalf("%s accepted a prefix of %d bytes out of %d", caseID, length, len(data))
+			}
+		}
+	}
+}
+
 func carbonTxBuilderFixtureRows(t *testing.T) [][]string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("testdata", "carbon_tx_builder_vectors.tsv"))
