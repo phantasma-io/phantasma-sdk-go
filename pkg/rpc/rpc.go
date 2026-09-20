@@ -13,6 +13,7 @@ import (
 	"time"
 
 	chain "github.com/phantasma-io/phantasma-sdk-go/pkg/blockchain"
+	"github.com/phantasma-io/phantasma-sdk-go/pkg/carbon"
 	"github.com/phantasma-io/phantasma-sdk-go/pkg/cryptography"
 	"github.com/phantasma-io/phantasma-sdk-go/pkg/jsonrpc"
 	resp "github.com/phantasma-io/phantasma-sdk-go/pkg/rpc/response"
@@ -671,8 +672,13 @@ func (rpc PhantasmaRPC) SendCarbonTransaction(ctx context.Context, txData string
 }
 
 // SignAndSendTransaction builds, signs and broadcasts a classic VM transaction with a binary payload.
+// It stamps carbon.DefaultTxExpiry from now, the same lifetime a Carbon transaction gets: the chain
+// admits both kinds of transaction with the same check against its own expiry window. A flow with a
+// person in it should take that window instead, see SignAndSendTransactionWithExpiration and
+// carbon.ExpiryWithin.
 func (rpc PhantasmaRPC) SignAndSendTransaction(ctx context.Context, keys cryptography.KeyPair, nexus string, script []byte, chainName string, payload []byte) (string, error) {
-	return rpc.SignAndSendTransactionWithExpiration(ctx, keys, nexus, script, chainName, payload, uint32(time.Now().UTC().Add(20*time.Minute).Unix()))
+	// This transaction carries its expiration in seconds, while carbon counts in milliseconds.
+	return rpc.SignAndSendTransactionWithExpiration(ctx, keys, nexus, script, chainName, payload, uint32(time.Now().UTC().Add(carbon.DefaultTxExpiry).Unix()))
 }
 
 // SignAndSendTransactionWithExpiration builds, signs and broadcasts a classic VM transaction with an explicit expiration.
