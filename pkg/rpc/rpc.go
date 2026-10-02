@@ -526,8 +526,8 @@ func (rpc PhantasmaRPC) GetGasConfig(ctx context.Context) (resp.GasConfigResult,
 // returns its exact fee bill with recommended maxGas/maxData ceilings (gas-model-v2 Tier-2
 // estimate). Signatures inside the envelope may be zero-filled dummies of the correct length -
 // the simulation skips signature checks, and dummies preserve the exact envelope byte length the
-// bill depends on. Until the estimate service is launched this returns a standard RPC error; use
-// carbon.EstimateNativeFee with GetGasConfig as the fallback.
+// bill depends on. A node with the estimate service switched off answers with a standard RPC
+// error. Fees().Plan plans a fee without that service.
 func (rpc PhantasmaRPC) EstimateTransaction(ctx context.Context, txData string) (resp.EstimateTransactionResult, error) {
 	var estimate resp.EstimateTransactionResult
 	if err := rpc.callObject(ctx, &estimate, "estimateTransaction", txData); err != nil {
