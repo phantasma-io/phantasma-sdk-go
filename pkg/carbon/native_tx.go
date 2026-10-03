@@ -19,7 +19,9 @@ type TransferFungibleParams struct {
 	GasPayer Bytes32
 	To       Bytes32
 	TokenID  uint64
-	// Amount in the token's atoms (u64; big-fungible tokens need a script transfer).
+	// Amount in the token's atoms. A big-fungible token moves this way too. The chain reads the amount
+	// as a signed 64-bit value, so it refuses one above the int64 maximum. A larger amount needs a
+	// Token.TransferFungible module call or a script transfer, whose amounts are big integers.
 	Amount uint64
 }
 
