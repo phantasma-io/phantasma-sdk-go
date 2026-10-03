@@ -294,7 +294,7 @@ func appendSchemaMetadataFields(structure *VMDynamicStruct, schema VMStructSchem
 		if !ok {
 			return fmt.Errorf("metadata field %q is mandatory", fieldSchema.Name.String())
 		}
-		value, err := coerceMetadataInteger(fieldSchema.Name.String(), fieldSchema.Schema.Type, field.Value)
+		value, err := coerceMetadataValue(fieldSchema.Name.String(), fieldSchema.Schema.Type, field.Value)
 		if err != nil {
 			return err
 		}
@@ -305,6 +305,42 @@ func appendSchemaMetadataFields(structure *VMDynamicStruct, schema VMStructSchem
 		structure.Fields = append(structure.Fields, dynamicField)
 	}
 	return nil
+}
+
+// coerceMetadataValue checks a metadata value against the type of its field and returns the value to
+// store. Text must not be blank or whitespace only, as in the other SDKs. Integers go through
+// coerceMetadataInteger, and other types pass through.
+func coerceMetadataValue(name string, vmType VMType, value any) (any, error) {
+	switch vmType {
+	case VMTypeString:
+		if value == nil {
+			return nil, fmt.Errorf("metadata field %q is mandatory", name)
+		}
+		text, ok := value.(string)
+		if !ok {
+			return nil, fmt.Errorf("metadata field %q must be a string", name)
+		}
+		if strings.TrimSpace(text) == "" {
+			return nil, fmt.Errorf("metadata field %q is mandatory", name)
+		}
+		return text, nil
+	case VMTypeArrayString:
+		if value == nil {
+			return nil, fmt.Errorf("metadata field %q is mandatory", name)
+		}
+		texts, ok := value.([]string)
+		if !ok {
+			return nil, fmt.Errorf("metadata field %q must be a string array", name)
+		}
+		for i, text := range texts {
+			if strings.TrimSpace(text) == "" {
+				return nil, fmt.Errorf("metadata field %q is mandatory", fmt.Sprintf("%s[%d]", name, i))
+			}
+		}
+		return texts, nil
+	default:
+		return coerceMetadataInteger(name, vmType, value)
+	}
 }
 
 // coerceMetadataInteger checks an integer metadata value against the width of its field, as the

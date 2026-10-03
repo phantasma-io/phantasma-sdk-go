@@ -197,6 +197,45 @@ func TestMetadataIntegersMustFitTheirField(t *testing.T) {
 	same(50_000_000, int32(50_000_000))
 }
 
+func TestMetadataTextMustNotBeBlank(t *testing.T) {
+	schemas := PrepareStandardTokenSchemas(false)
+	withName := func(value any) []MetadataField {
+		fields := standardNFTMetadata()
+		for i := range fields {
+			if fields[i].Name == "name" {
+				fields[i].Value = value
+			}
+		}
+		return fields
+	}
+
+	// A blank or missing text value is refused, as the other SDKs refuse it. A value of another type
+	// is refused before the writer sees it.
+	for _, value := range []any{"", "   ", "\t\n", nil} {
+		if _, err := BuildPhantasmaNFTRom(schemas.ROM, withName(value)); err == nil || !strings.Contains(err.Error(), `metadata field "name" is mandatory`) {
+			t.Fatalf("name %q must be refused as missing, got %v", value, err)
+		}
+	}
+	if _, err := BuildPhantasmaNFTRom(schemas.ROM, withName(42)); err == nil || !strings.Contains(err.Error(), `metadata field "name" must be a string`) {
+		t.Fatalf("a number in a text field must be refused, got %v", err)
+	}
+	if _, err := BuildPhantasmaNFTRom(schemas.ROM, withName(" My NFT ")); err != nil {
+		t.Fatalf("text with spaces around it must be accepted, got %v", err)
+	}
+
+	// Every element of a text array is checked the same way.
+	tagged := VMStructSchema{Fields: append(cloneSchemaFields(schemas.ROM.Fields), MustVMNamedVariableSchema("tags", VMTypeArrayString))}
+	withTags := func(tags []string) []MetadataField {
+		return append(standardNFTMetadata(), MetadataField{Name: "tags", Value: tags})
+	}
+	if _, err := BuildPhantasmaNFTRom(tagged, withTags([]string{"rare", " "})); err == nil || !strings.Contains(err.Error(), `metadata field "tags[1]" is mandatory`) {
+		t.Fatalf("a blank element of a text array must be refused, got %v", err)
+	}
+	if _, err := BuildPhantasmaNFTRom(tagged, withTags([]string{"rare", "blue"})); err != nil {
+		t.Fatalf("a text array without blank elements must be accepted, got %v", err)
+	}
+}
+
 func TestMustMetadataBuildersPanicOnInvalidInput(t *testing.T) {
 	schemas := PrepareStandardTokenSchemas(false)
 
