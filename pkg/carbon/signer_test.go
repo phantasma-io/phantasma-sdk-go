@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 
@@ -206,6 +207,35 @@ func TestSignTxMsgRefusesAnUnplannedMessage(t *testing.T) {
 	msg.MaxGas = 0
 	if _, err := SignTxMsg(msg, payerKeys, ownerKeys); err == nil || !strings.Contains(err.Error(), "no gas offer") {
 		t.Fatalf("an unplanned message must be refused, got %v", err)
+	}
+}
+
+// The chain reads a native transfer amount as a signed 64-bit value, so 2^63 fails on chain and the
+// int64 maximum does not. Both transfer types are refused before anything is signed.
+func TestSignTxMsgRefusesANativeTransferAboveTheInt64Maximum(t *testing.T) {
+	payerKeys, ownerKeys := envelopeTestKeys(t)
+	payer, owner := MustBytes32(payerKeys.PublicKey()), MustBytes32(ownerKeys.PublicKey())
+	plain := func(amount uint64) TxMsg {
+		return BuildTransferFungibleTx(TransferFungibleParams{From: payer, To: owner, TokenID: 1, Amount: amount, TxLimits: TxLimits{MaxGas: 42_600_000}})
+	}
+	withGasPayer := func(amount uint64) TxMsg {
+		msg := gasPayerTransfer(payer, owner, repeatedBytes32(0x33))
+		msg.Msg.(*TxMsgTransferFungibleGasPayer).Amount = amount
+		return msg
+	}
+	const int64Max = uint64(math.MaxInt64)
+
+	if _, err := SignTxMsg(plain(int64Max+1), payerKeys); err == nil || !strings.Contains(err.Error(), "int64 maximum") {
+		t.Fatalf("a native transfer of 2^63 must be refused, got %v", err)
+	}
+	if _, err := SignTxMsg(withGasPayer(int64Max+1), payerKeys, ownerKeys); err == nil || !strings.Contains(err.Error(), "int64 maximum") {
+		t.Fatalf("a gas-payer transfer of 2^63 must be refused, got %v", err)
+	}
+	if _, err := SignTxMsg(plain(int64Max), payerKeys); err != nil {
+		t.Fatalf("a native transfer of the int64 maximum must be signed, got %v", err)
+	}
+	if _, err := SignTxMsg(withGasPayer(int64Max), payerKeys, ownerKeys); err != nil {
+		t.Fatalf("a gas-payer transfer of the int64 maximum must be signed, got %v", err)
 	}
 }
 

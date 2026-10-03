@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"fmt"
+	"math"
 
 	"github.com/phantasma-io/phantasma-sdk-go/pkg/cryptography"
 )
@@ -98,6 +99,13 @@ func SignTxMsgWith(ctx context.Context, msg TxMsg, signers ...TxSigner) (SignedT
 	// set MaxGas deliberately.
 	if msg.MaxGas == 0 {
 		return SignedTxMsg{}, fmt.Errorf("transaction has no gas offer: plan its fees or set MaxGas before signing")
+	}
+	// A native fungible transfer carries its amount as a u64, and the chain reads it as a signed
+	// 64-bit value. An amount of 2^63 or more fails on chain for every fungible token, big-fungible
+	// ones included, and the failed transaction is billed. A larger amount needs a
+	// Token.TransferFungible module call or a script transfer.
+	if amount, ok := nativeTransferAmount(msg); ok && amount > math.MaxInt64 {
+		return SignedTxMsg{}, fmt.Errorf("transfer amount %d is above the int64 maximum the chain accepts in a native transfer", amount)
 	}
 	slots, err := witnessSlots(msg, signers)
 	if err != nil {
@@ -197,6 +205,18 @@ func witnessSlots(msg TxMsg, signers []TxSigner) ([]witnessSlot, error) {
 		}
 	}
 	return slots, nil
+}
+
+// nativeTransferAmount returns the amount of a native fungible transfer, and false for every other
+// message.
+func nativeTransferAmount(msg TxMsg) (uint64, bool) {
+	switch body := msg.Msg.(type) {
+	case *TxMsgTransferFungible:
+		return body.Amount, msg.Type == TxTypeTransferFungible
+	case *TxMsgTransferFungibleGasPayer:
+		return body.Amount, msg.Type == TxTypeTransferFungibleGasPayer
+	}
+	return 0, false
 }
 
 func signerAddress(signer TxSigner) (Bytes32, error) {
