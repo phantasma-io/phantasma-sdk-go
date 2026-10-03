@@ -294,13 +294,72 @@ func appendSchemaMetadataFields(structure *VMDynamicStruct, schema VMStructSchem
 		if !ok {
 			return fmt.Errorf("metadata field %q is mandatory", fieldSchema.Name.String())
 		}
-		dynamicField, err := NewVMNamedDynamicVariable(fieldSchema.Name.String(), fieldSchema.Schema.Type, field.Value)
+		value, err := coerceMetadataInteger(fieldSchema.Name.String(), fieldSchema.Schema.Type, field.Value)
+		if err != nil {
+			return err
+		}
+		dynamicField, err := NewVMNamedDynamicVariable(fieldSchema.Name.String(), fieldSchema.Schema.Type, value)
 		if err != nil {
 			return err
 		}
 		structure.Fields = append(structure.Fields, dynamicField)
 	}
 	return nil
+}
+
+// coerceMetadataInteger checks an integer metadata value against the width of its field, as the
+// other SDKs do: a field of n bits takes the signed or the unsigned range of n bits, and an unsigned
+// value above the signed maximum is stored as its two's complement. A wider value is refused; the
+// writer would otherwise keep its low bytes and store a different number. Other types pass through.
+func coerceMetadataInteger(name string, vmType VMType, value any) (any, error) {
+	var bits uint
+	switch vmType {
+	case VMTypeInt8:
+		bits = 8
+	case VMTypeInt16:
+		bits = 16
+	case VMTypeInt32:
+		bits = 32
+	case VMTypeInt64:
+		bits = 64
+	default:
+		return value, nil
+	}
+	var integer *big.Int
+	switch v := value.(type) {
+	case int:
+		integer = big.NewInt(int64(v))
+	case int8:
+		integer = big.NewInt(int64(v))
+	case int16:
+		integer = big.NewInt(int64(v))
+	case int32:
+		integer = big.NewInt(int64(v))
+	case int64:
+		integer = big.NewInt(v)
+	case uint:
+		integer = new(big.Int).SetUint64(uint64(v))
+	case uint8:
+		integer = new(big.Int).SetUint64(uint64(v))
+	case uint16:
+		integer = new(big.Int).SetUint64(uint64(v))
+	case uint32:
+		integer = new(big.Int).SetUint64(uint64(v))
+	case uint64:
+		integer = new(big.Int).SetUint64(v)
+	default:
+		return nil, fmt.Errorf("metadata field %q must be an integer", name)
+	}
+	signedMin := new(big.Int).Neg(new(big.Int).Lsh(big.NewInt(1), bits-1))
+	signedMax := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), bits-1), big.NewInt(1))
+	unsignedMax := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), bits), big.NewInt(1))
+	if integer.Cmp(signedMin) < 0 || integer.Cmp(unsignedMax) > 0 {
+		return nil, fmt.Errorf("metadata field %q must be between %s and %s or between 0 and %s", name, signedMin, signedMax, unsignedMax)
+	}
+	if integer.Cmp(signedMax) > 0 {
+		integer.Sub(integer, new(big.Int).Lsh(big.NewInt(1), bits))
+	}
+	return integer.Int64(), nil
 }
 
 func findMetadataField(fields []MetadataField, name string) (MetadataField, bool, error) {

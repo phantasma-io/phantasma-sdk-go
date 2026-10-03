@@ -157,6 +157,46 @@ func TestMetadataBuildersReturnErrorsForInvalidInput(t *testing.T) {
 	}
 }
 
+func TestMetadataIntegersMustFitTheirField(t *testing.T) {
+	schemas := PrepareStandardTokenSchemas(false)
+	withRoyalties := func(value any) []MetadataField {
+		fields := standardNFTMetadata()
+		for i := range fields {
+			if fields[i].Name == "royalties" {
+				fields[i].Value = value
+			}
+		}
+		return fields
+	}
+
+	// A value outside both ranges of the field must be refused: writing its low bytes would store
+	// another number.
+	for _, value := range []any{int64(1) << 32, int64(-1)<<31 - 1, uint64(5_000_000_000), "5"} {
+		if _, err := BuildPhantasmaNFTRom(schemas.ROM, withRoyalties(value)); err == nil {
+			t.Fatalf("royalties %v must be refused", value)
+		}
+	}
+
+	// The signed range and the unsigned range of 32 bits are accepted, the second as two's complement.
+	same := func(a, b any) {
+		t.Helper()
+		left, err := BuildPhantasmaNFTRom(schemas.ROM, withRoyalties(a))
+		if err != nil {
+			t.Fatalf("royalties %v must be accepted, got %v", a, err)
+		}
+		right, err := BuildPhantasmaNFTRom(schemas.ROM, withRoyalties(b))
+		if err != nil {
+			t.Fatalf("royalties %v must be accepted, got %v", b, err)
+		}
+		if string(left) != string(right) {
+			t.Fatalf("royalties %v and %v must serialize alike", a, b)
+		}
+	}
+	same(uint32(0xffffffff), int32(-1))
+	same(int64(1)<<31, int32(-1)<<31)
+	same(50_000_000, int32(50_000_000))
+}
+
 func TestMustMetadataBuildersPanicOnInvalidInput(t *testing.T) {
 	schemas := PrepareStandardTokenSchemas(false)
 
