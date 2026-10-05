@@ -101,11 +101,16 @@ func SignTxMsgWith(ctx context.Context, msg TxMsg, signers ...TxSigner) (SignedT
 		return SignedTxMsg{}, fmt.Errorf("transaction has no gas offer: plan its fees or set MaxGas before signing")
 	}
 	// A native fungible transfer carries its amount as a u64, and the chain reads it as a signed
-	// 64-bit value. An amount of 2^63 or more fails on chain for every fungible token, big-fungible
-	// ones included, and the failed transaction is billed. A larger amount needs a
-	// Token.TransferFungible module call or a script transfer.
-	if amount, ok := nativeTransferAmount(msg); ok && amount > math.MaxInt64 {
-		return SignedTxMsg{}, fmt.Errorf("transfer amount %d is above the int64 maximum the chain accepts in a native transfer", amount)
+	// 64-bit value that must be above zero. Zero, and an amount of 2^63 or more, fail on chain for
+	// every fungible token, big-fungible ones included, and the failed transaction is billed. A
+	// larger amount needs a Token.TransferFungible module call or a script transfer.
+	if amount, ok := nativeTransferAmount(msg); ok {
+		if amount == 0 {
+			return SignedTxMsg{}, fmt.Errorf("transfer amount must be above zero for a native transfer")
+		}
+		if amount > math.MaxInt64 {
+			return SignedTxMsg{}, fmt.Errorf("transfer amount %d is above the int64 maximum the chain accepts in a native transfer", amount)
+		}
 	}
 	slots, err := witnessSlots(msg, signers)
 	if err != nil {

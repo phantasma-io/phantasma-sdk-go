@@ -210,9 +210,10 @@ func TestSignTxMsgRefusesAnUnplannedMessage(t *testing.T) {
 	}
 }
 
-// The chain reads a native transfer amount as a signed 64-bit value, so 2^63 fails on chain and the
-// int64 maximum does not. Both transfer types are refused before anything is signed.
-func TestSignTxMsgRefusesANativeTransferAboveTheInt64Maximum(t *testing.T) {
+// The chain reads a native transfer amount as a signed 64-bit value that must be above zero, so zero
+// and 2^63 fail on chain while 1 and the int64 maximum do not. Both transfer types are checked, and
+// the refusal comes before anything is signed.
+func TestSignTxMsgRefusesANativeTransferAmountTheChainRefuses(t *testing.T) {
 	payerKeys, ownerKeys := envelopeTestKeys(t)
 	payer, owner := MustBytes32(payerKeys.PublicKey()), MustBytes32(ownerKeys.PublicKey())
 	plain := func(amount uint64) TxMsg {
@@ -236,6 +237,18 @@ func TestSignTxMsgRefusesANativeTransferAboveTheInt64Maximum(t *testing.T) {
 	}
 	if _, err := SignTxMsg(withGasPayer(int64Max), payerKeys, ownerKeys); err != nil {
 		t.Fatalf("a gas-payer transfer of the int64 maximum must be signed, got %v", err)
+	}
+	if _, err := SignTxMsg(plain(0), payerKeys); err == nil || !strings.Contains(err.Error(), "above zero") {
+		t.Fatalf("a native transfer of zero must be refused, got %v", err)
+	}
+	if _, err := SignTxMsg(withGasPayer(0), payerKeys, ownerKeys); err == nil || !strings.Contains(err.Error(), "above zero") {
+		t.Fatalf("a gas-payer transfer of zero must be refused, got %v", err)
+	}
+	if _, err := SignTxMsg(plain(1), payerKeys); err != nil {
+		t.Fatalf("a native transfer of one atom must be signed, got %v", err)
+	}
+	if _, err := SignTxMsg(withGasPayer(1), payerKeys, ownerKeys); err != nil {
+		t.Fatalf("a gas-payer transfer of one atom must be signed, got %v", err)
 	}
 }
 
