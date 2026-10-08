@@ -144,6 +144,37 @@ func TestScriptBuilderRejectsMissingLabel(t *testing.T) {
 	})
 }
 
+// A JMP takes 3 bytes and the label's NOP 1, so after `fill` zero bytes the label sits at fill + 4.
+func jumpOver(fill int) scriptbuilder.ScriptBuilder {
+	return scriptbuilder.BeginScript().EmitJump(vm.JMP, "far", 0).EmitRaw(make([]byte, fill)).EmitLabel("far")
+}
+
+// A CALL takes 4 bytes and the label's NOP 1, so after `fill` zero bytes the label sits at fill + 5.
+func callOver(fill int) scriptbuilder.ScriptBuilder {
+	return scriptbuilder.BeginScript().EmitCall("far", 1).EmitRaw(make([]byte, fill)).EmitLabel("far")
+}
+
+func TestScriptBuilderJumpReachesOffset32767AndNoFarther(t *testing.T) {
+	// The chain reads a jump target as a signed 16-bit number and refuses 0x8000 or more.
+	_, err := jumpOver(32763).EndScriptWithError()
+	require.NoError(t, err)
+	_, err = jumpOver(32764).EndScriptWithError()
+	require.ErrorContains(t, err, "above 32767")
+}
+
+func TestScriptBuilderCallReachesOffset65535AndNoFarther(t *testing.T) {
+	// 32769 is 0x8001: beyond the jump limit, and still a valid call target.
+	script, err := callOver(32764).EndScriptWithError()
+	require.NoError(t, err)
+	require.Equal(t, []byte{0x01, 0x80}, script[2:4])
+
+	_, err = callOver(65530).EndScriptWithError()
+	require.NoError(t, err)
+	// 65536 does not fit two bytes.
+	_, err = callOver(65531).EndScriptWithError()
+	require.ErrorContains(t, err, "above 65535")
+}
+
 func TestScriptBuilderReturnsErrorsForInvalidArguments(t *testing.T) {
 	// The checked finalizer is the non-panic path for user-supplied address text and dynamic arguments.
 	_, err := scriptbuilder.BeginScript().

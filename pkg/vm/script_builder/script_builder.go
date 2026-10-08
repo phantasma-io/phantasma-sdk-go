@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"reflect"
 	"strings"
@@ -17,11 +18,20 @@ import (
 
 const maxRegisterCount = 32
 
+// The farthest targets the chain accepts. It reads a target from two bytes: a jump target as a
+// signed number, a call target as an unsigned one.
+const (
+	maxJumpTarget = math.MaxInt16
+	maxCallTarget = math.MaxUint16
+)
+
 // ScriptBuilder incrementally builds Phantasma VM bytecode.
 type ScriptBuilder struct {
 	writer         *io.BufBinWriter
 	jumpLocations  map[int]string
 	labelLocations map[string]int
+	// The offsets in jumpLocations that a CALL reserved. Every other offset belongs to a jump.
+	callOffsets map[int]bool
 }
 
 // BeginScript creates a new VM script builder.
@@ -35,6 +45,7 @@ func NewScriptBuilder() ScriptBuilder {
 		writer:         io.NewBufBinWriter(),
 		jumpLocations:  make(map[int]string),
 		labelLocations: make(map[string]int),
+		callOffsets:    make(map[int]bool),
 	}
 }
 
@@ -72,8 +83,12 @@ func (s ScriptBuilder) ToScript() ([]byte, error) {
 		if !ok {
 			return nil, fmt.Errorf("could not find label: %s", label)
 		}
-		if labelOffset > 0xFFFF {
-			return nil, fmt.Errorf("label offset exceeds uint16: %d", labelOffset)
+		limit := maxJumpTarget
+		if s.callOffsets[targetOffset] {
+			limit = maxCallTarget
+		}
+		if labelOffset > limit {
+			return nil, fmt.Errorf("label offset %d is above %d, the largest target allowed here", labelOffset, limit)
 		}
 		if targetOffset < 0 || targetOffset+1 >= len(script) {
 			return nil, fmt.Errorf("invalid jump patch offset: %d", targetOffset)
@@ -255,6 +270,7 @@ func (s ScriptBuilder) EmitCall(label string, regCnt byte) ScriptBuilder {
 	s.writer.WriteU16LE(0)
 
 	s.jumpLocations[ofs] = label
+	s.callOffsets[ofs] = true
 
 	return s
 }
