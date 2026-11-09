@@ -289,6 +289,18 @@ if err != nil {
 hash, err := client.SendTransaction(ctx, msg, carbon.KeyPairSigners(keyPair), rpc.SendTransactionOptions{})
 ```
 
+## Reserved metadata keys
+
+Token metadata keys that start with `_` belong to the chain: the staking settings, the inflation
+settings, the contract seal and `_brn`, the burned supply that genesis recorded for a token. The chain
+refuses any other key that starts with `_`. It refuses `_brn` in an update, because only genesis sets
+it.
+
+The SDK refuses these keys before anything is signed. `carbon.BuildTokenMetadata` takes no key that
+starts with `_` among its string fields, because the chain's own keys are typed values.
+`carbon.BuildUpdateTokenMetadataTx` lets an update set the chain's own keys. It lets an update name
+any other `_` key only to remove it.
+
 ## Carbon RPC wrappers
 
 The RPC client now exposes the Carbon endpoints used by the current C#/TS SDKs. Important additions include:

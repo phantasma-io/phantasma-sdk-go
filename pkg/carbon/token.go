@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math/big"
+	"strings"
 
 	"github.com/phantasma-io/phantasma-sdk-go/pkg/cryptography"
 )
@@ -251,6 +252,29 @@ func BuildCreateTokenSeriesTxAndSignHex(tokenID uint64, seriesInfo SeriesInfo, s
 	return signAndSerializeHex(BuildCreateTokenSeriesTxAndSign(tokenID, seriesInfo, signer, config, options))
 }
 
+// updatableChainKeys are the _ keys an update may set: the chain's own settings, and _ifr, the
+// inflation reset that the chain applies and does not store. _brn is not among them, because only
+// genesis sets it.
+var updatableChainKeys = map[string]bool{
+	StandardMetaTokenStakingOrgID:          true,
+	StandardMetaTokenStakingOrgThreshold:   true,
+	StandardMetaTokenStakingRewardToken:    true,
+	StandardMetaTokenStakingRewardPeriod:   true,
+	StandardMetaTokenStakingRewardMul:      true,
+	StandardMetaTokenStakingRewardDiv:      true,
+	StandardMetaTokenStakingLock:           true,
+	StandardMetaTokenStakingBoosterToken:   true,
+	StandardMetaTokenStakingBoosterMul:     true,
+	StandardMetaTokenStakingBoosterDiv:     true,
+	StandardMetaTokenStakingBoosterLimit:   true,
+	StandardMetaTokenInflationPeriod:       true,
+	StandardMetaTokenInflationAmounts:      true,
+	StandardMetaTokenInflationInitialBegin: true,
+	StandardMetaTokenInflationInitialEnd:   true,
+	StandardMetaTokenInflationForceReset:   true,
+	StandardMetaTokenSealedContract:        true,
+}
+
 // BuildUpdateTokenMetadataTx builds the Token.UpdateTokenMetadata call, which the token owner or
 // governance sends to change a token's metadata. The chain merges the update into the stored
 // metadata field by field, so a field the update leaves out keeps its value.
@@ -259,6 +283,11 @@ func BuildCreateTokenSeriesTxAndSignHex(tokenID uint64, seriesInfo SeriesInfo, s
 // A field is removed by sending it as an empty Array_Dynamic: VMTypeArrayDynamic holding an empty
 // []VMDynamicVariable. It is the only value the chain reads as a removal. A Dynamic value without
 // data is stored like any other value.
+//
+// The keys that start with _ belong to the chain. An update may set the chain's own settings: the
+// staking keys, _ip, _ia, _iib, _iie and _sealed_c. It may also set _ifr, the inflation reset that
+// the chain applies and does not store. It may name any other such key only to remove it. It may
+// not name _brn at all.
 //
 // The planner has no formula for this call and prices it with the script budget, so the plan is
 // an upper bound (FeePlan.Exact is false). Fees are planned from the message afterwards.
@@ -272,6 +301,19 @@ func BuildUpdateTokenMetadataTx(tokenID uint64, metadata VMDynamicStruct, owner 
 	// The chain takes the seal only as the Int64 1, and a seal cannot be removed.
 	if seal := metadata.Get(StandardMetaTokenSealedContract); seal != nil && !isContractSeal(*seal) {
 		return TxMsg{}, fmt.Errorf("_sealed_c must be the Int64 1: build it with BuildContractSealUpdate")
+	}
+	// Only genesis sets _brn, so the chain refuses an update that names it, a removal included.
+	if metadata.Get(StandardMetaTokenPreBurn) != nil {
+		return TxMsg{}, fmt.Errorf("_brn is set at genesis only")
+	}
+	// The chain refuses metadata that keeps a _ key it does not define. A token may hold such a
+	// key from before the chain reserved these keys. Only an update that removes the key can then
+	// succeed.
+	for _, field := range metadata.Fields {
+		key := field.Name.String()
+		if strings.HasPrefix(key, "_") && !updatableChainKeys[key] && !removesField(field.Value) {
+			return TxMsg{}, fmt.Errorf("%s is reserved for the chain: an update can only remove it", key)
+		}
 	}
 	// The writer sorts the fields in place. The copy keeps the caller's order as it was.
 	args := UpdateTokenMetadataArgs{
@@ -320,6 +362,13 @@ func isContractSeal(value VMDynamicVariable) bool {
 	written, err := serializeBlobChecked(&value)
 	seal := contractSealField().Value
 	return err == nil && bytes.Equal(written, Serialize(&seal))
+}
+
+// removesField returns true if the value removes its field. The chain reads only an empty
+// Array_Dynamic as null.
+func removesField(value VMDynamicVariable) bool {
+	items, ok := value.Data.([]VMDynamicVariable)
+	return value.Type == VMTypeArrayDynamic && ok && len(items) == 0
 }
 
 // BuildMintPhantasmaNonFungibleTx builds the Token.MintPhantasmaNonFungible call: one call, one

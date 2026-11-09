@@ -91,8 +91,9 @@ type TokenMetadataOptions struct {
 }
 
 // BuildTokenMetadata returns the serialized metadata of a new token. fields must hold name, icon,
-// url and description, and icon is a base64 data URI of a PNG, JPEG or WebP image.
-// BuildTokenMetadataWithOptions can also seal the token against VM contracts.
+// url and description, and icon is a base64 data URI of a PNG, JPEG or WebP image. No key may start
+// with _, because the chain keeps such keys for its own settings. BuildTokenMetadataWithOptions can
+// also seal the token against VM contracts.
 func BuildTokenMetadata(fields map[string]string) ([]byte, error) {
 	return BuildTokenMetadataWithOptions(fields, TokenMetadataOptions{})
 }
@@ -113,10 +114,25 @@ func BuildTokenMetadataWithOptions(fields map[string]string, options TokenMetada
 	if len(fields) < len(required) {
 		return nil, fmt.Errorf("token metadata is mandatory")
 	}
+	// Token metadata bytes are part of the signed transaction payload, so map input must be
+	// canonicalized before serialization. Go walks a map in random order, so the sorted names also
+	// let the refusal below name the same key for the same input.
+	names := make([]string, 0, len(fields))
+	for name := range fields {
+		names = append(names, name)
+	}
+	sort.Strings(names)
 	// The chain takes the seal only as the Int64 1, and these fields are strings. So the seal key is
 	// refused here with a message that names the option.
 	if _, ok := fields[StandardMetaTokenSealedContract]; ok {
 		return nil, fmt.Errorf("pass TokenMetadataOptions{SealContract: true} to seal a token against contracts: _sealed_c holds the Int64 1, which a string field cannot carry")
+	}
+	// The chain keeps the keys that start with _ for its own settings and refuses any other such key.
+	// Its settings are typed values, so a string field that starts with _ is never a valid setting.
+	for _, name := range names {
+		if strings.HasPrefix(name, "_") {
+			return nil, fmt.Errorf("%s is reserved for the chain: string metadata fields cannot start with _", name)
+		}
 	}
 	for _, field := range required {
 		value, ok := fields[field]
@@ -129,13 +145,6 @@ func BuildTokenMetadataWithOptions(fields map[string]string, options TokenMetada
 	}
 
 	structure := VMDynamicStruct{}
-	// Token metadata bytes are part of the signed transaction payload, so map
-	// input must be canonicalized before serialization.
-	names := make([]string, 0, len(fields))
-	for name := range fields {
-		names = append(names, name)
-	}
-	sort.Strings(names)
 	for _, name := range names {
 		value := fields[name]
 		field, err := NewVMNamedDynamicVariable(name, VMTypeString, value)

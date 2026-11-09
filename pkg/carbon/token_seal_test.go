@@ -176,6 +176,29 @@ func TestBuildUpdateTokenMetadataTxTakesTheSealFromEveryIntegerTypeTheWriterTake
 	}
 }
 
+// The refusals come in a fixed order: the token id, the field count, the seal, _brn, then the other
+// _ keys. An update that breaks several rules gets the message of the first.
+func TestBuildUpdateTokenMetadataTxNamesTheFirstRuleAnUpdateBreaks(t *testing.T) {
+	brn := MustVMNamedDynamicVariable("_brn", VMTypeInt64, int64(5))
+	note := MustVMNamedDynamicVariable("_note", VMTypeString, "x")
+	badSeal := MustVMNamedDynamicVariable("_sealed_c", VMTypeInt64, int64(2))
+	cases := []struct {
+		tokenID uint64
+		fields  []VMNamedDynamicVariable
+		want    string
+	}{
+		{0, nil, "tokenID must be between 1 and 2^64 - 1: the chain assigns no token id 0"},
+		{42, []VMNamedDynamicVariable{note, brn, badSeal}, "_sealed_c must be the Int64 1: build it with BuildContractSealUpdate"},
+		{42, []VMNamedDynamicVariable{note, brn}, "_brn is set at genesis only"},
+	}
+	for _, c := range cases {
+		_, err := BuildUpdateTokenMetadataTx(c.tokenID, VMDynamicStruct{Fields: c.fields}, repeatedBytes32(3), TxLimits{})
+		if err == nil || err.Error() != c.want {
+			t.Fatalf("got %v, want %q", err, c.want)
+		}
+	}
+}
+
 // A value the writer cannot store comes back as an error, as every other refusal does.
 func TestBuildUpdateTokenMetadataTxReturnsAnErrorForAValueTheWriterCannotStore(t *testing.T) {
 	updates := map[string]VMDynamicStruct{
