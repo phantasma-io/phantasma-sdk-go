@@ -80,11 +80,43 @@ func VerifyTokenSchemas(schemas TokenSchemas) error {
 	return nil
 }
 
-// BuildTokenMetadata serializes validated token-level metadata.
+// TokenMetadataOptions are the options of BuildTokenMetadataWithOptions.
+type TokenMetadataOptions struct {
+	// SealContract seals the token against VM contracts at creation: the metadata gets _sealed_c = 1
+	// as an Int64. A sealed token never gets a VM contract, from its owner or from governance. Only a
+	// token without a contract can be sealed, and the seal cannot be removed. The seal blocks VM
+	// contracts only. A sealed token can be minted, transferred and burned, and it can get new NFT
+	// series and NFT mints. Its other metadata fields can be changed.
+	SealContract bool
+}
+
+// BuildTokenMetadata returns the serialized metadata of a new token. fields must hold name, icon,
+// url and description, and icon is a base64 data URI of a PNG, JPEG or WebP image.
+// BuildTokenMetadataWithOptions can also seal the token against VM contracts.
 func BuildTokenMetadata(fields map[string]string) ([]byte, error) {
+	return BuildTokenMetadataWithOptions(fields, TokenMetadataOptions{})
+}
+
+// MustBuildTokenMetadata serializes token metadata and panics on validation errors.
+func MustBuildTokenMetadata(fields map[string]string) []byte {
+	out, err := BuildTokenMetadata(fields)
+	if err != nil {
+		panic(err)
+	}
+	return out
+}
+
+// BuildTokenMetadataWithOptions returns the serialized metadata of a new token, as
+// BuildTokenMetadata does, with the given options.
+func BuildTokenMetadataWithOptions(fields map[string]string, options TokenMetadataOptions) ([]byte, error) {
 	required := []string{"name", "icon", "url", "description"}
 	if len(fields) < len(required) {
 		return nil, fmt.Errorf("token metadata is mandatory")
+	}
+	// The chain takes the seal only as the Int64 1, and these fields are strings. So the seal key is
+	// refused here with a message that names the option.
+	if _, ok := fields[StandardMetaTokenSealedContract]; ok {
+		return nil, fmt.Errorf("pass TokenMetadataOptions{SealContract: true} to seal a token against contracts: _sealed_c holds the Int64 1, which a string field cannot carry")
 	}
 	for _, field := range required {
 		value, ok := fields[field]
@@ -112,16 +144,34 @@ func BuildTokenMetadata(fields map[string]string) ([]byte, error) {
 		}
 		structure.Fields = append(structure.Fields, field)
 	}
+	if options.SealContract {
+		structure.Fields = append(structure.Fields, contractSealField())
+	}
 	return serializeBlobChecked(&structure)
 }
 
-// MustBuildTokenMetadata serializes token metadata and panics on validation errors.
-func MustBuildTokenMetadata(fields map[string]string) []byte {
-	out, err := BuildTokenMetadata(fields)
+// MustBuildTokenMetadataWithOptions serializes token metadata with the given options and panics on
+// validation errors.
+func MustBuildTokenMetadataWithOptions(fields map[string]string, options TokenMetadataOptions) []byte {
+	out, err := BuildTokenMetadataWithOptions(fields, options)
 	if err != nil {
 		panic(err)
 	}
 	return out
+}
+
+// BuildContractSealUpdate returns the metadata update that seals an existing token against VM
+// contracts, for BuildUpdateTokenMetadataTx. The chain merges an update into the stored metadata,
+// so every other field keeps its value. The rules of the seal are those of
+// TokenMetadataOptions.SealContract, and a token that has a VM contract cannot be sealed.
+func BuildContractSealUpdate() VMDynamicStruct {
+	return VMDynamicStruct{Fields: []VMNamedDynamicVariable{contractSealField()}}
+}
+
+// contractSealField returns the field that seals a token: _sealed_c holding the Int64 1, the only
+// form of the seal the chain takes.
+func contractSealField() VMNamedDynamicVariable {
+	return MustVMNamedDynamicVariable(StandardMetaTokenSealedContract, VMTypeInt64, int64(1))
 }
 
 // BuildSeriesInfo builds a series definition with standard metadata schemas.

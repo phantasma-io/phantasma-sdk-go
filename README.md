@@ -236,6 +236,59 @@ Notes:
 
 The `examples` application has a read-only "plan a Carbon transfer fee" entry in its wallet menu.
 
+## Changing token metadata
+
+`carbon.BuildUpdateTokenMetadataTx` builds `Token.UpdateTokenMetadata`, signed by the token owner. The
+chain merges an update into the stored metadata field by field, so a field the update does not name
+keeps its value. A field is removed by sending it as an empty `Array_Dynamic`. This is the only value
+the chain reads as a removal:
+
+```go
+owner := carbon.MustBytes32FromPublicKey(keyPair.PublicKey())
+update := carbon.VMDynamicStruct{Fields: []carbon.VMNamedDynamicVariable{
+    carbon.MustVMNamedDynamicVariable("description", carbon.VMTypeString, "A new description"),
+    carbon.MustVMNamedDynamicVariable("website", carbon.VMTypeArrayDynamic, []carbon.VMDynamicVariable{}),
+}}
+msg, err := carbon.BuildUpdateTokenMetadataTx(tokenID, update, owner, carbon.TxLimits{})
+if err != nil {
+    log.Fatal(err)
+}
+hash, err := client.SendTransaction(ctx, msg, carbon.KeyPairSigners(keyPair), rpc.SendTransactionOptions{})
+if err != nil {
+    log.Fatal(err)
+}
+```
+
+The planner prices `Token.UpdateTokenMetadata` with the script budget, so its plan is an upper bound
+(`plan.Exact` is `false`). The chain charges the transfer fee and the storage the update adds.
+
+## Sealing a token against contracts
+
+A sealed token never gets a VM contract, from its owner or from governance. Only a token without a
+contract can be sealed, and the seal cannot be removed.
+
+The seal blocks VM contracts only. A sealed token can be minted, transferred and burned, and it can
+get new NFT series and NFT mints. Its other metadata fields can be changed.
+
+The seal is the metadata field `_sealed_c` (`carbon.StandardMetaTokenSealedContract`) holding the
+Int64 value 1.
+
+Seal a token when it is created:
+
+```go
+metadata, err := carbon.BuildTokenMetadataWithOptions(fields, carbon.TokenMetadataOptions{SealContract: true})
+```
+
+Seal a token that already exists:
+
+```go
+msg, err := carbon.BuildUpdateTokenMetadataTx(tokenID, carbon.BuildContractSealUpdate(), owner, carbon.TxLimits{})
+if err != nil {
+    log.Fatal(err)
+}
+hash, err := client.SendTransaction(ctx, msg, carbon.KeyPairSigners(keyPair), rpc.SendTransactionOptions{})
+```
+
 ## Carbon RPC wrappers
 
 The RPC client now exposes the Carbon endpoints used by the current C#/TS SDKs. Important additions include:

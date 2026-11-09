@@ -142,7 +142,7 @@ func tokenMethodCases(t *testing.T) []methodCase {
 	gasFrom := MustBytes32FromPublicKey(payer.PublicKey())
 	to := coverageRecipient(t)
 	info := planTokenInfo(t, gasFrom, false, nil)
-	modelled := []methodCase{
+	named := []methodCase{
 		{uint32(TokenMethodTransferFungible), Serialize(&TransferFungibleArgs{To: to, From: gasFrom, TokenID: 9, Amount: IntXFromInt64(1)}), NativeFeeTransferFungible},
 		{uint32(TokenMethodTransferNonFungible), Serialize(&TransferNonFungibleArgs{To: to, From: gasFrom, TokenID: 9, InstanceIDs: []uint64{1}}), NativeFeeTransferNonFungible},
 		{uint32(TokenMethodCreateToken), Serialize(&info), NativeFeeCreateToken},
@@ -151,15 +151,19 @@ func tokenMethodCases(t *testing.T) []methodCase {
 		{uint32(TokenMethodCreateTokenSeries), Serialize(&CreateTokenSeriesArgs{TokenID: 9, Info: seriesInfoForCoverage()}), NativeFeeCreateTokenSeries},
 		{uint32(TokenMethodBurnNonFungible), Serialize(&BurnNonFungibleArgs{TokenID: 9, From: gasFrom, InstanceIDs: []uint64{1}}), NativeFeeBurnNonFungible},
 		{uint32(TokenMethodMintPhantasmaNonFungible), Serialize(&MintPhantasmaNonFungibleArgs{TokenID: 9, Address: to, Tokens: []PhantasmaNFTMintInfo{phantasmaMintInfo(1, 8)}}), NativeFeeMintPhantasmaNonFungible},
+		// The planner has no formula for UpdateTokenMetadata and prices it with the script budget.
+		// The SDK builds this call itself (BuildUpdateTokenMetadataTx), so the decision is written
+		// out here, with the arguments that builder sends.
+		{uint32(TokenMethodUpdateTokenMetadata), Serialize(&UpdateTokenMetadataArgs{TokenID: 9, Metadata: BuildContractSealUpdate()}), NativeFeeScript},
 	}
 	// Every other method of the module is budgeted. TokenMethodMintNonFungible is among them on
 	// purpose: the chain refuses an explicit NFT mint where governance has not allowed
 	// caller-supplied ROM ids, whichever way it arrives, so there is nothing to price.
 	byMethod := map[uint32]bool{}
-	for _, c := range modelled {
+	for _, c := range named {
 		byMethod[c.method] = true
 	}
-	cases := modelled
+	cases := named
 	for method := uint32(TokenMethodTransferFungible); method <= uint32(TokenMethodMintPhantasmaNonFungible); method++ {
 		if !byMethod[method] {
 			cases = append(cases, methodCase{method, probeArgs, NativeFeeScript})

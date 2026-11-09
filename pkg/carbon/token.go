@@ -1,6 +1,7 @@
 package carbon
 
 import (
+	"bytes"
 	"encoding/hex"
 	"fmt"
 	"math/big"
@@ -248,6 +249,77 @@ func BuildCreateTokenSeriesTxAndSign(tokenID uint64, seriesInfo SeriesInfo, sign
 // BuildCreateTokenSeriesTxAndSignHex builds, plans, signs and hex-encodes a create-series transaction.
 func BuildCreateTokenSeriesTxAndSignHex(tokenID uint64, seriesInfo SeriesInfo, signer cryptography.KeyPair, config *GasConfig, options PlanAndSignOptions) (string, error) {
 	return signAndSerializeHex(BuildCreateTokenSeriesTxAndSign(tokenID, seriesInfo, signer, config, options))
+}
+
+// BuildUpdateTokenMetadataTx builds the Token.UpdateTokenMetadata call, which the token owner or
+// governance sends to change a token's metadata. The chain merges the update into the stored
+// metadata field by field, so a field the update leaves out keeps its value.
+// BuildContractSealUpdate returns the update that seals a token against VM contracts.
+//
+// A field is removed by sending it as an empty Array_Dynamic: VMTypeArrayDynamic holding an empty
+// []VMDynamicVariable. It is the only value the chain reads as a removal. A Dynamic value without
+// data is stored like any other value.
+//
+// The planner has no formula for this call and prices it with the script budget, so the plan is
+// an upper bound (FeePlan.Exact is false). Fees are planned from the message afterwards.
+func BuildUpdateTokenMetadataTx(tokenID uint64, metadata VMDynamicStruct, owner Bytes32, limits TxLimits) (TxMsg, error) {
+	if tokenID == 0 {
+		return TxMsg{}, fmt.Errorf("tokenID must be between 1 and 2^64 - 1: the chain assigns no token id 0")
+	}
+	if len(metadata.Fields) == 0 {
+		return TxMsg{}, fmt.Errorf("a metadata update needs at least one field")
+	}
+	// The chain takes the seal only as the Int64 1, and a seal cannot be removed.
+	if seal := metadata.Get(StandardMetaTokenSealedContract); seal != nil && !isContractSeal(*seal) {
+		return TxMsg{}, fmt.Errorf("_sealed_c must be the Int64 1: build it with BuildContractSealUpdate")
+	}
+	// The writer sorts the fields in place. The copy keeps the caller's order as it was.
+	args := UpdateTokenMetadataArgs{
+		TokenID:  tokenID,
+		Metadata: VMDynamicStruct{Fields: append([]VMNamedDynamicVariable(nil), metadata.Fields...)},
+	}
+	argsBytes, err := serializeBlobChecked(&args)
+	if err != nil {
+		return TxMsg{}, err
+	}
+	return applyTxLimits(TxMsg{
+		Type:    TxTypeCall,
+		GasFrom: owner,
+		Payload: MustSmallString(""),
+		Msg: &TxMsgCall{
+			ModuleID: uint32(ModuleIDToken),
+			MethodID: uint32(TokenMethodUpdateTokenMetadata),
+			Args:     argsBytes,
+		},
+	}, limits), nil
+}
+
+// BuildUpdateTokenMetadataTxAndSign builds, plans against config and signs with in-memory keys,
+// returning the envelope bytes. See PlanAndSignWithKeys.
+func BuildUpdateTokenMetadataTxAndSign(tokenID uint64, metadata VMDynamicStruct, signer cryptography.KeyPair, config *GasConfig, options PlanAndSignOptions) ([]byte, error) {
+	owner, err := publicKeyFromSigner(signer)
+	if err != nil {
+		return nil, err
+	}
+	msg, err := BuildUpdateTokenMetadataTx(tokenID, metadata, owner, options.TxLimits)
+	if err != nil {
+		return nil, err
+	}
+	return PlanAndSignWithKeys(msg, []cryptography.KeyPair{signer}, config, options)
+}
+
+// BuildUpdateTokenMetadataTxAndSignHex builds, plans, signs and hex-encodes a token metadata update.
+func BuildUpdateTokenMetadataTxAndSignHex(tokenID uint64, metadata VMDynamicStruct, signer cryptography.KeyPair, config *GasConfig, options PlanAndSignOptions) (string, error) {
+	return signAndSerializeHex(BuildUpdateTokenMetadataTxAndSign(tokenID, metadata, signer, config, options))
+}
+
+// isContractSeal returns true if the value is written as the Int64 1, the only form of the seal
+// the chain takes. The written bytes are compared, because the writer turns every Go integer type
+// it takes for an Int64 into the same eight bytes.
+func isContractSeal(value VMDynamicVariable) bool {
+	written, err := serializeBlobChecked(&value)
+	seal := contractSealField().Value
+	return err == nil && bytes.Equal(written, Serialize(&seal))
 }
 
 // BuildMintPhantasmaNonFungibleTx builds the Token.MintPhantasmaNonFungible call: one call, one

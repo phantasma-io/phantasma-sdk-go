@@ -1,7 +1,10 @@
 package carbon
 
 import (
+	"crypto/ed25519"
+	"encoding/hex"
 	"math/big"
+	"strings"
 	"testing"
 
 	"github.com/phantasma-io/phantasma-sdk-go/pkg/cryptography"
@@ -97,6 +100,51 @@ func TestBuildSeriesAndPhantasmaMintTxAndSignPlanTheirCalls(t *testing.T) {
 	}
 	if _, err := BuildMintPhantasmaNonFungibleTx(9, payer, owner, nil, TxLimits{}); err == nil {
 		t.Fatalf("a mint without instances must be refused")
+	}
+}
+
+// The planner has no formula for a metadata update, so the helper signs the script budget, an upper
+// bound. The owner's key is the one witness.
+func TestBuildUpdateTokenMetadataTxAndSignPlansTheCallAndSignsItWithTheOwnerKey(t *testing.T) {
+	ownerKeys, _ := envelopeTestKeys(t)
+	owner := MustBytes32(ownerKeys.PublicKey())
+	config := feeV2Config()
+	// A fixed expiry makes the two helpers sign the same message.
+	options := PlanAndSignOptions{TxLimits: TxLimits{Expiry: 1_787_000_000_000}}
+
+	unsigned, err := BuildUpdateTokenMetadataTx(9, BuildContractSealUpdate(), owner, options.TxLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := plan(t, unsigned, config, oneWitness)
+	if onlyKind(t, expected) != NativeFeeScript || expected.Exact {
+		t.Fatalf("the update must be planned as the script budget, an upper bound: %v, exact %v", expected.Kinds, expected.Exact)
+	}
+
+	signed, err := BuildUpdateTokenMetadataTxAndSign(9, BuildContractSealUpdate(), ownerKeys, &config, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := Deserialize(signed, &SignedTxMsg{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned := expected.Apply(unsigned)
+	if len(signed) != expected.EnvelopeBytes || string(Serialize(&decoded.Msg)) != string(Serialize(&planned)) {
+		t.Fatalf("the envelope must carry the planned call: %d bytes, planned %d", len(signed), expected.EnvelopeBytes)
+	}
+	if len(decoded.Witnesses) != 1 || decoded.Witnesses[0].Address != owner ||
+		!ed25519.Verify(ownerKeys.PublicKey(), Serialize(&decoded.Msg), decoded.Witnesses[0].Signature[:]) {
+		t.Fatalf("the owner must be the one witness and its signature must verify: %+v", decoded.Witnesses)
+	}
+
+	asHex, err := BuildUpdateTokenMetadataTxAndSignHex(9, BuildContractSealUpdate(), ownerKeys, &config, options)
+	if err != nil || asHex != hex.EncodeToString(signed) {
+		t.Fatalf("hex helper: %v", err)
+	}
+	// The builder's refusals reach the caller through the helper.
+	if _, err := BuildUpdateTokenMetadataTxAndSign(0, BuildContractSealUpdate(), ownerKeys, &config, options); err == nil || !strings.Contains(err.Error(), "no token id 0") {
+		t.Fatalf("token id 0 must be refused, got %v", err)
 	}
 }
 

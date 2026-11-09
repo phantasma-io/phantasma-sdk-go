@@ -27,4 +27,7 @@ const (
 	StandardMetaTokenPhantasmaABI        = "_phb"
 	StandardMetaTokenPreBurn             = "_brn"
 	StandardMetaTokenInflationPeriod     = "_ip"
+
+	// StandardMetaTokenSealedContract seals a token against VM contracts. It holds the Int64 1.
+	StandardMetaTokenSealedContract = "_sealed_c"
 )

@@ -84,6 +84,9 @@ from the message. The `...AndSign` helpers plan against a `GasConfig` and sign i
 - `BuildCreateTokenSeriesTx`
 - `BuildCreateTokenSeriesTxAndSign`
 - `BuildCreateTokenSeriesTxAndSignHex`
+- `BuildUpdateTokenMetadataTx`
+- `BuildUpdateTokenMetadataTxAndSign`
+- `BuildUpdateTokenMetadataTxAndSignHex`
 - `BuildMintPhantasmaNonFungibleTx`
 - `BuildMintPhantasmaNonFungibleTxAndSign`
 - `BuildMintPhantasmaNonFungibleTxAndSignHex`
@@ -123,6 +126,9 @@ Metadata helpers:
 - `VerifyTokenSchemas`
 - `BuildTokenMetadata`
 - `MustBuildTokenMetadata`
+- `BuildTokenMetadataWithOptions` (`TokenMetadataOptions`)
+- `MustBuildTokenMetadataWithOptions`
+- `BuildContractSealUpdate`
 - `BuildTokenSeriesMetadata`
 - `MustBuildTokenSeriesMetadata`
 - `BuildNFTRom`
@@ -135,6 +141,8 @@ Metadata helpers:
 - `MustBuildSeriesInfo`
 
 `Build...` helpers return validation errors for user-supplied metadata and schema mismatches. `MustBuild...` helpers are for constants/tests and panic on the same invalid input.
+
+The README sections "Changing token metadata" and "Sealing a token against contracts" describe the metadata update and the seal.
 
 Address helpers:
 
