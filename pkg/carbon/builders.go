@@ -368,7 +368,7 @@ func appendSchemaMetadataFields(structure *VMDynamicStruct, schema VMStructSchem
 
 // coerceMetadataValue checks a metadata value against the type of its field and returns the value to
 // store. Text must not be blank or whitespace only, as in the other SDKs. Integers go through
-// coerceMetadataInteger, and other types pass through.
+// coerceMetadataInteger, and so do the items of an Array_Int256. Other types pass through.
 func coerceMetadataValue(name string, vmType VMType, value any) (any, error) {
 	switch vmType {
 	case VMTypeString:
@@ -397,6 +397,8 @@ func coerceMetadataValue(name string, vmType VMType, value any) (any, error) {
 			}
 		}
 		return texts, nil
+	case VMTypeArrayInt256:
+		return coerceMetadataInt256Array(name, value)
 	default:
 		return coerceMetadataInteger(name, vmType, value)
 	}
@@ -405,7 +407,8 @@ func coerceMetadataValue(name string, vmType VMType, value any) (any, error) {
 // coerceMetadataInteger checks an integer metadata value against the width of its field, as the
 // other SDKs do: a field of n bits takes the signed or the unsigned range of n bits, and an unsigned
 // value above the signed maximum is stored as its two's complement. A wider value is refused; the
-// writer would otherwise keep its low bytes and store a different number. Other types pass through.
+// writer would otherwise keep its low bytes and store a different number. An Int256 is stored as a
+// big.Int. Other types pass through.
 func coerceMetadataInteger(name string, vmType VMType, value any) (any, error) {
 	var bits uint
 	switch vmType {
@@ -417,6 +420,8 @@ func coerceMetadataInteger(name string, vmType VMType, value any) (any, error) {
 		bits = 32
 	case VMTypeInt64:
 		bits = 64
+	case VMTypeInt256:
+		bits = 256
 	default:
 		return value, nil
 	}
@@ -443,7 +448,11 @@ func coerceMetadataInteger(name string, vmType VMType, value any) (any, error) {
 	case uint64:
 		integer = new(big.Int).SetUint64(v)
 	default:
-		return nil, fmt.Errorf("metadata field %q must be an integer", name)
+		wide, err := metadataWideInteger(name, vmType, value)
+		if err != nil {
+			return nil, err
+		}
+		integer = wide
 	}
 	signedMin := new(big.Int).Neg(new(big.Int).Lsh(big.NewInt(1), bits-1))
 	signedMax := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), bits-1), big.NewInt(1))
@@ -451,10 +460,54 @@ func coerceMetadataInteger(name string, vmType VMType, value any) (any, error) {
 	if integer.Cmp(signedMin) < 0 || integer.Cmp(unsignedMax) > 0 {
 		return nil, fmt.Errorf("metadata field %q must be between %s and %s or between 0 and %s", name, signedMin, signedMax, unsignedMax)
 	}
+	// The writer keeps the low 256 bits of an Int256, so a value of the unsigned range is stored as
+	// it is given.
+	if vmType == VMTypeInt256 {
+		return integer, nil
+	}
 	if integer.Cmp(signedMax) > 0 {
 		integer.Sub(integer, new(big.Int).Lsh(big.NewInt(1), bits))
 	}
 	return integer.Int64(), nil
+}
+
+// metadataWideInteger returns an Int256 metadata value that is not a Go integer: a big integer type
+// its writer takes. The other integer fields take only Go integers, so for them it returns that
+// error.
+func metadataWideInteger(name string, vmType VMType, value any) (*big.Int, error) {
+	if vmType == VMTypeInt256 {
+		switch v := value.(type) {
+		case *big.Int:
+			if v != nil {
+				return new(big.Int).Set(v), nil
+			}
+		case big.Int:
+			return new(big.Int).Set(&v), nil
+		case IntX:
+			return v.BigInt(), nil
+		}
+	}
+	return nil, fmt.Errorf("metadata field %q must be an integer", name)
+}
+
+// coerceMetadataInt256Array returns the items of an Array_Int256 field, each checked as an Int256
+// value. A []*big.Int, the form the writer stores, is checked item by item. Other forms pass
+// through, and the writer refuses them.
+func coerceMetadataInt256Array(name string, value any) (any, error) {
+	items, ok := value.([]*big.Int)
+	if !ok {
+		return value, nil
+	}
+	out := make([]*big.Int, len(items))
+	for i, item := range items {
+		stored, err := coerceMetadataInteger(fmt.Sprintf("%s[%d]", name, i), VMTypeInt256, item)
+		if err != nil {
+			return nil, err
+		}
+		// coerceMetadataInteger returns a *big.Int for an Int256 value.
+		out[i] = stored.(*big.Int)
+	}
+	return out, nil
 }
 
 func findMetadataField(fields []MetadataField, name string) (MetadataField, bool, error) {
