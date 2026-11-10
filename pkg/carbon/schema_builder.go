@@ -11,6 +11,9 @@ import (
 type FieldType struct {
 	Name string `json:"name"`
 	Type VMType `json:"type"`
+	// Fields are the fields of a Struct field, or of each struct of an Array_Struct field. Other
+	// types have none.
+	Fields []FieldType `json:"fields,omitempty"`
 }
 
 // TokenSchemasJSON is the public JSON token-schema shape shared by the SDKs.
@@ -20,46 +23,35 @@ type TokenSchemasJSON struct {
 	RAM            []FieldType `json:"ram"`
 }
 
-// MarshalJSON encodes the field type name in the public SDK JSON shape.
+// MarshalJSON encodes the field type name in the public SDK JSON shape, and the fields of a struct
+// under "fields".
 func (f FieldType) MarshalJSON() ([]byte, error) {
 	type fieldTypeJSON struct {
-		Name string `json:"name"`
-		Type string `json:"type"`
+		Name   string      `json:"name"`
+		Type   string      `json:"type"`
+		Fields []FieldType `json:"fields,omitempty"`
 	}
 
 	typeName, err := VMTypeName(f.Type)
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(fieldTypeJSON{Name: f.Name, Type: typeName})
+	return json.Marshal(fieldTypeJSON{Name: f.Name, Type: typeName, Fields: f.Fields})
 }
 
-// UnmarshalJSON decodes the field type name from the public SDK JSON shape.
+// UnmarshalJSON decodes one field from the public SDK JSON shape, the fields of a struct included.
 func (f *FieldType) UnmarshalJSON(data []byte) error {
-	var raw struct {
-		Name string `json:"name"`
-		Type string `json:"type"`
-	}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	if raw.Name == "" {
-		return fmt.Errorf("field name must be string")
-	}
-	if raw.Type == "" {
-		return fmt.Errorf("field type must be string")
-	}
-
-	vmType, err := VMTypeFromString(raw.Type)
+	field, err := parseTokenSchemaField(data, "")
 	if err != nil {
 		return err
 	}
-	f.Name = raw.Name
-	f.Type = vmType
+	*f = field
 	return nil
 }
 
-// ParseTokenSchemasJSON parses the public JSON token-schema shape.
+// ParseTokenSchemasJSON parses the public JSON token-schema shape: three arrays of fields,
+// seriesMetadata, rom and ram. A field is {"name", "type"}, and a Struct or Array_Struct field also
+// has "fields", the fields of its struct in the same form.
 func ParseTokenSchemasJSON(data string) (TokenSchemasJSON, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(data), &raw); err != nil {
@@ -180,21 +172,73 @@ func parseTokenSchemaFieldArray(raw map[string]json.RawMessage, key string) ([]F
 	if err := json.Unmarshal(body, &items); err != nil {
 		return nil, fmt.Errorf("%s must be an array", key)
 	}
+	return parseTokenSchemaFields(items, key)
+}
 
+func parseTokenSchemaFields(items []json.RawMessage, path string) ([]FieldType, error) {
 	fields := make([]FieldType, len(items))
 	for i, item := range items {
-		if err := json.Unmarshal(item, &fields[i]); err != nil {
-			return nil, fmt.Errorf("%s field %d invalid: %w", key, i, err)
+		field, err := parseTokenSchemaField(item, path)
+		if err != nil {
+			return nil, err
 		}
-		field := fields[i]
-		if field.Name == "" {
-			return nil, fmt.Errorf("%s field name must be string", key)
-		}
-		if _, ok := vmTypeCanonicalNames[field.Type]; !ok {
-			return nil, fmt.Errorf("unknown VM type: %d", field.Type)
-		}
+		fields[i] = field
 	}
 	return fields, nil
+}
+
+// parseTokenSchemaField reads one field of a token schema. path names the list the field stands in,
+// for the error messages: the list name, then the name of each struct field above it. FieldType's
+// UnmarshalJSON passes no path.
+func parseTokenSchemaField(data []byte, path string) (FieldType, error) {
+	prefix := "field"
+	if path != "" {
+		prefix = path + " field"
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(data, &object); err != nil || object == nil {
+		return FieldType{}, fmt.Errorf("%s must be an object", prefix)
+	}
+	var name, typeText string
+	if err := json.Unmarshal(object["name"], &name); err != nil || name == "" {
+		return FieldType{}, fmt.Errorf("%s name must be string", prefix)
+	}
+	if err := json.Unmarshal(object["type"], &typeText); err != nil || typeText == "" {
+		return FieldType{}, fmt.Errorf("%s type must be string", prefix)
+	}
+	vmType, err := VMTypeFromString(typeText)
+	if err != nil {
+		return FieldType{}, err
+	}
+
+	fieldPath := name
+	if path != "" {
+		fieldPath = path + "." + name
+	}
+	typeName := vmTypeCanonicalNames[vmType]
+	children, hasFields := object["fields"]
+	// The chain keeps the schema of a struct inside the schema of a Struct or Array_Struct field, and
+	// writes the field's values by it. So such a field cannot be built without its fields.
+	if vmType != VMTypeStruct && vmType != VMTypeArrayStruct {
+		if hasFields {
+			return FieldType{}, fmt.Errorf("%s has the type %s and cannot have fields", fieldPath, typeName)
+		}
+		return FieldType{Name: name, Type: vmType}, nil
+	}
+	// JSON null reads into a slice without an error, so it is refused before it can pass for an empty
+	// list.
+	var items []json.RawMessage
+	if !hasFields || string(children) == "null" || json.Unmarshal(children, &items) != nil {
+		return FieldType{}, fmt.Errorf("%s has the type %s and needs a fields array", fieldPath, typeName)
+	}
+	if len(items) == 0 {
+		return FieldType{}, fmt.Errorf("%s has the type %s and needs at least one field", fieldPath, typeName)
+	}
+	fields, err := parseTokenSchemaFields(items, fieldPath)
+	if err != nil {
+		return FieldType{}, err
+	}
+	return FieldType{Name: name, Type: vmType, Fields: fields}, nil
 }
 
 func fieldTypesToSchemas(fields []FieldType) ([]VMNamedVariableSchema, error) {
@@ -203,6 +247,15 @@ func fieldTypesToSchemas(fields []FieldType) ([]VMNamedVariableSchema, error) {
 		schema, err := NewVMNamedVariableSchema(field.Name, field.Type)
 		if err != nil {
 			return nil, err
+		}
+		// A Struct or Array_Struct field carries the schema of its struct, and the chain writes the
+		// field's values by it.
+		if len(field.Fields) > 0 {
+			structFields, err := fieldTypesToSchemas(field.Fields)
+			if err != nil {
+				return nil, err
+			}
+			schema.Schema.StructDef = &VMStructSchema{Fields: structFields, Flags: VMStructFlagsNone}
 		}
 		out[i] = schema
 	}

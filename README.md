@@ -236,6 +236,78 @@ Notes:
 
 The `examples` application has a read-only "plan a Carbon transfer fee" entry in its wallet menu.
 
+## NFT token schemas and metadata values
+
+An NFT token is created with three schemas: `seriesMetadata` (the data a series shares), `rom` (the
+data an NFT gets at its mint and keeps) and `ram` (the data of an NFT that can change). The schemas of
+a token cannot change after it is created. `carbon.TokenSchemasFromJSON` builds them from JSON. A
+field is `{ "name": ..., "type": ... }`, and the type is a VM type name such as `String`, `Int32`,
+`Bytes32` or `Array_Int64`. A `Struct` or `Array_Struct` field also lists the fields of its struct, in
+the same form:
+
+```json
+{
+  "seriesMetadata": [],
+  "rom": [
+    { "name": "name", "type": "String" },
+    { "name": "description", "type": "String" },
+    { "name": "imageURL", "type": "String" },
+    { "name": "infoURL", "type": "String" },
+    { "name": "royalties", "type": "Int32" },
+    {
+      "name": "stats",
+      "type": "Struct",
+      "fields": [
+        { "name": "level", "type": "Int32" },
+        { "name": "class", "type": "String" }
+      ]
+    }
+  ],
+  "ram": []
+}
+```
+
+The SDK adds its own fields: `_i` and `rom` to the `rom` schema, and `_i`, `mode` and `rom` to the
+`seriesMetadata` schema. The fields `name`, `description`, `imageURL`, `infoURL` and `royalties` must
+be in `rom` or in `seriesMetadata`.
+
+The builders of NFT data and series metadata (`carbon.BuildPhantasmaNFTRom`, `carbon.BuildNFTRom`,
+`carbon.BuildTokenSeriesMetadata`) take each value as `MetadataField.Value` and check it against the
+field's type:
+
+| Type | Value |
+|---|---|
+| `String` | a `string` that is not blank |
+| `Int8`, `Int16`, `Int32` | a value of a Go integer type |
+| `Int64` | the same |
+| `Int256` | the same, or a `*big.Int`, a `big.Int` or a `carbon.IntX` |
+| `Bytes` | a `[]byte` |
+| `Bytes16`, `Bytes32`, `Bytes64` | a `carbon.Bytes16`, `carbon.Bytes32` or `carbon.Bytes64` |
+| `Struct` | a `carbon.VMDynamicStruct` that holds every field of the struct, each with the type of its schema |
+| `Array_Struct` | a `carbon.VMStructArray` |
+| other `Array_...` types | a slice of the item type, such as `[]string`, `[]int64` or `[][]byte` |
+
+```go
+schemas, err := carbon.TokenSchemasFromJSON(schemasJSON)
+if err != nil {
+    log.Fatal(err)
+}
+publicRom, err := carbon.BuildPhantasmaNFTRom(schemas.ROM, []carbon.MetadataField{
+    {Name: "name", Value: "Hero"},
+    {Name: "description", Value: "An NFT with a struct field"},
+    {Name: "imageURL", Value: "https://example.com/hero.png"},
+    {Name: "infoURL", Value: "https://example.com/hero"},
+    {Name: "royalties", Value: int32(0)},
+    {Name: "stats", Value: carbon.VMDynamicStruct{Fields: []carbon.VMNamedDynamicVariable{
+        carbon.MustVMNamedDynamicVariable("level", carbon.VMTypeInt32, int32(3)),
+        carbon.MustVMNamedDynamicVariable("class", carbon.VMTypeString, "mage"),
+    }}},
+})
+if err != nil {
+    log.Fatal(err)
+}
+```
+
 ## Changing token metadata
 
 `carbon.BuildUpdateTokenMetadataTx` builds `Token.UpdateTokenMetadata`, signed by the token owner. The

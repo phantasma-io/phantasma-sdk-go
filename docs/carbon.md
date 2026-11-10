@@ -142,7 +142,7 @@ Metadata helpers:
 
 `Build...` helpers return validation errors for user-supplied metadata and schema mismatches. `MustBuild...` helpers are for constants/tests and panic on the same invalid input.
 
-The README sections "Changing token metadata", "Sealing a token against contracts" and "Reserved metadata keys" describe the metadata update, the seal and the `_` keys that belong to the chain.
+The README section "NFT token schemas and metadata values" describes the schemas JSON, the fields of a struct field included, and the value each type takes. The README sections "Changing token metadata", "Sealing a token against contracts" and "Reserved metadata keys" describe the metadata update, the seal and the `_` keys that belong to the chain.
 
 Address helpers:
 
