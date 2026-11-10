@@ -29,6 +29,9 @@ var (
 	}
 	iconDataURIPattern = regexp.MustCompile(`(?i)^data:image/(png|jpeg|webp);base64,`)
 	base64Pattern      = regexp.MustCompile(`^[A-Za-z0-9+/]+={0,2}$`)
+	// decimalIntegerPattern is a whole string of decimal digits with an optional minus sign. Go's $
+	// matches only at the end of the text, so a trailing line break does not pass.
+	decimalIntegerPattern = regexp.MustCompile(`^-?[0-9]+$`)
 )
 
 // MetadataField is one typed metadata value used by token and NFT ROM builders.
@@ -368,7 +371,8 @@ func appendSchemaMetadataFields(structure *VMDynamicStruct, schema VMStructSchem
 
 // coerceMetadataValue checks a metadata value against the type of its field and returns the value to
 // store. Text must not be blank or whitespace only, as in the other SDKs. Integers go through
-// coerceMetadataInteger, and so do the items of an Array_Int256. Other types pass through.
+// coerceMetadataInteger, and so do the items of an Array_Int64 or Array_Int256. Other types pass
+// through.
 func coerceMetadataValue(name string, vmType VMType, value any) (any, error) {
 	switch vmType {
 	case VMTypeString:
@@ -397,6 +401,8 @@ func coerceMetadataValue(name string, vmType VMType, value any) (any, error) {
 			}
 		}
 		return texts, nil
+	case VMTypeArrayInt64:
+		return coerceMetadataInt64Array(name, value)
 	case VMTypeArrayInt256:
 		return coerceMetadataInt256Array(name, value)
 	default:
@@ -471,10 +477,20 @@ func coerceMetadataInteger(name string, vmType VMType, value any) (any, error) {
 	return integer.Int64(), nil
 }
 
-// metadataWideInteger returns an Int256 metadata value that is not a Go integer: a big integer type
-// its writer takes. The other integer fields take only Go integers, so for them it returns that
-// error.
+// metadataWideInteger returns an Int64 or Int256 metadata value that is not a Go integer: a string
+// of decimal digits, or for an Int256 a big integer type its writer takes. The other integer fields
+// take only Go integers, so for them it returns that error.
 func metadataWideInteger(name string, vmType VMType, value any) (*big.Int, error) {
+	if vmType != VMTypeInt64 && vmType != VMTypeInt256 {
+		return nil, fmt.Errorf("metadata field %q must be an integer", name)
+	}
+	// JSON has no integer type. A reader that turns a JSON number into a float loses the digits of an
+	// integer above 2^53, so such integers come as text.
+	if text, ok := value.(string); ok && decimalIntegerPattern.MatchString(text) {
+		// The pattern leaves SetString nothing to refuse.
+		integer, _ := new(big.Int).SetString(text, 10)
+		return integer, nil
+	}
 	if vmType == VMTypeInt256 {
 		switch v := value.(type) {
 		case *big.Int:
@@ -487,14 +503,56 @@ func metadataWideInteger(name string, vmType VMType, value any) (*big.Int, error
 			return v.BigInt(), nil
 		}
 	}
-	return nil, fmt.Errorf("metadata field %q must be an integer", name)
+	return nil, fmt.Errorf("metadata field %q must be an integer or a string of decimal digits", name)
+}
+
+// metadataIntegerItems returns the items of an integer array given as an []any, a []string or a
+// []*big.Int, so that each item can be checked. ok is false for any other form.
+func metadataIntegerItems(value any) (items []any, ok bool) {
+	switch v := value.(type) {
+	case []any:
+		return v, true
+	case []string:
+		items = make([]any, len(v))
+		for i := range v {
+			items[i] = v[i]
+		}
+		return items, true
+	case []*big.Int:
+		items = make([]any, len(v))
+		for i := range v {
+			items[i] = v[i]
+		}
+		return items, true
+	}
+	return nil, false
+}
+
+// coerceMetadataInt64Array returns the items of an Array_Int64 field, each checked as an Int64
+// value. An []int64, the form the writer stores, passes through. So does any other form, and the
+// writer refuses a form it cannot store.
+func coerceMetadataInt64Array(name string, value any) (any, error) {
+	items, ok := metadataIntegerItems(value)
+	if !ok {
+		return value, nil
+	}
+	out := make([]int64, len(items))
+	for i, item := range items {
+		stored, err := coerceMetadataInteger(fmt.Sprintf("%s[%d]", name, i), VMTypeInt64, item)
+		if err != nil {
+			return nil, err
+		}
+		// coerceMetadataInteger returns an int64 for an Int64 value.
+		out[i] = stored.(int64)
+	}
+	return out, nil
 }
 
 // coerceMetadataInt256Array returns the items of an Array_Int256 field, each checked as an Int256
-// value. A []*big.Int, the form the writer stores, is checked item by item. Other forms pass
-// through, and the writer refuses them.
+// value, the writer's own []*big.Int included. Other forms pass through, and the writer refuses
+// them.
 func coerceMetadataInt256Array(name string, value any) (any, error) {
-	items, ok := value.([]*big.Int)
+	items, ok := metadataIntegerItems(value)
 	if !ok {
 		return value, nil
 	}
