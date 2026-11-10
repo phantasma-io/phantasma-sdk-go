@@ -284,8 +284,10 @@ field's type:
 | `Bytes` | a `[]byte` |
 | `Bytes16`, `Bytes32`, `Bytes64` | a `carbon.Bytes16`, `carbon.Bytes32` or `carbon.Bytes64` |
 | `Struct` | a `carbon.VMDynamicStruct` that holds every field of the struct, each with the type of its schema |
+| `Dynamic` | a `carbon.MetadataDynamicValue`: the type and the value |
 | `Array_Int64` | an `[]int64`, or a `[]string` or an `[]any` of values given as for `Int64` |
 | `Array_Int256` | a `[]*big.Int`, a `[]string` or an `[]any` of values given as for `Int256` |
+| `Array_Dynamic` | a `[]carbon.MetadataDynamicValue` |
 | `Array_Struct` | a `carbon.VMStructArray` |
 | other `Array_...` types | a slice of the item type, such as `[]string`, `[]int32` or `[][]byte` |
 
@@ -309,6 +311,13 @@ if err != nil {
     log.Fatal(err)
 }
 ```
+
+The chain stores a value of any type in a `Dynamic` field, together with that type. The SDK takes
+such a value as a `carbon.MetadataDynamicValue`, whose `Value` is given as for a field of its `Type`.
+The `Type` cannot be `Dynamic`, `Array_Dynamic`, `Struct` or `Array_Struct`. A `Dynamic` field also
+takes a `carbon.VMDynamicVariable`, and an `Array_Dynamic` field a `[]carbon.VMDynamicVariable`, which
+are stored as they are given. Read back by its schema, a `Dynamic` field is a `VMDynamicVariable` of
+type `Dynamic` whose `Data` is the stored value, a `VMDynamicVariable` of that value's own type.
 
 ## Changing token metadata
 

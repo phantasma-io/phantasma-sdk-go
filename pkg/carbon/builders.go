@@ -40,6 +40,15 @@ type MetadataField struct {
 	Value any
 }
 
+// MetadataDynamicValue is the value of a Dynamic metadata field, or of one item of an Array_Dynamic
+// field. Such a field can hold a value of any VM type, and the chain stores the type with the
+// value, so the type is named here. Value is given as for a field of that type. The type cannot be
+// Dynamic, Array_Dynamic, Struct or Array_Struct.
+type MetadataDynamicValue struct {
+	Type  VMType
+	Value any
+}
+
 // NowUnixMillis returns the current Unix timestamp in milliseconds.
 func NowUnixMillis() int64 {
 	return time.Now().UnixMilli()
@@ -371,8 +380,9 @@ func appendSchemaMetadataFields(structure *VMDynamicStruct, schema VMStructSchem
 
 // coerceMetadataValue checks a metadata value against the type of its field and returns the value to
 // store. Text must not be blank or whitespace only, as in the other SDKs. Integers go through
-// coerceMetadataInteger, and so do the items of an Array_Int64 or Array_Int256. Other types pass
-// through.
+// coerceMetadataInteger, and so do the items of an Array_Int64 or Array_Int256. A Dynamic or
+// Array_Dynamic field takes the forms coerceMetadataDynamic and coerceMetadataDynamicArray name.
+// Other types pass through.
 func coerceMetadataValue(name string, vmType VMType, value any) (any, error) {
 	switch vmType {
 	case VMTypeString:
@@ -405,6 +415,10 @@ func coerceMetadataValue(name string, vmType VMType, value any) (any, error) {
 		return coerceMetadataInt64Array(name, value)
 	case VMTypeArrayInt256:
 		return coerceMetadataInt256Array(name, value)
+	case VMTypeDynamic:
+		return coerceMetadataDynamic(name, value)
+	case VMTypeArrayDynamic:
+		return coerceMetadataDynamicArray(name, value)
 	default:
 		return coerceMetadataInteger(name, vmType, value)
 	}
@@ -566,6 +580,60 @@ func coerceMetadataInt256Array(name string, value any) (any, error) {
 		out[i] = stored.(*big.Int)
 	}
 	return out, nil
+}
+
+// coerceMetadataDynamic returns the value a Dynamic field stores. A MetadataDynamicValue becomes a
+// VMDynamicVariable of the type it names. A VMDynamicVariable is stored as it is given.
+func coerceMetadataDynamic(name string, value any) (any, error) {
+	switch v := value.(type) {
+	case MetadataDynamicValue:
+		return metadataDynamicVariable(name, v)
+	case VMDynamicVariable:
+		return v, nil
+	}
+	return nil, fmt.Errorf("metadata field %q is Dynamic and must be given as a MetadataDynamicValue", name)
+}
+
+// coerceMetadataDynamicArray returns the items an Array_Dynamic field stores. Each item of a
+// []MetadataDynamicValue becomes a VMDynamicVariable of the type it names. A []VMDynamicVariable is
+// stored as it is given.
+func coerceMetadataDynamicArray(name string, value any) (any, error) {
+	switch v := value.(type) {
+	case []MetadataDynamicValue:
+		out := make([]VMDynamicVariable, len(v))
+		for i, item := range v {
+			variable, err := metadataDynamicVariable(fmt.Sprintf("%s[%d]", name, i), item)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = variable
+		}
+		return out, nil
+	case []VMDynamicVariable:
+		return v, nil
+	}
+	return nil, fmt.Errorf("metadata field %q is Array_Dynamic and must be given as a []MetadataDynamicValue", name)
+}
+
+// metadataDynamicVariable returns the variable a Dynamic value stores: its value, checked as for a
+// field of the type it names.
+func metadataDynamicVariable(name string, value MetadataDynamicValue) (VMDynamicVariable, error) {
+	typeName, known := vmTypeCanonicalNames[value.Type]
+	if !known {
+		return VMDynamicVariable{}, fmt.Errorf("metadata field %q names an unknown type %d", name, value.Type)
+	}
+	// The writer writes a Dynamic value with its own type and without a schema, so one type cannot
+	// give the fields of a Struct or Array_Struct. No use is known for a typed value inside a typed
+	// value, so Dynamic and Array_Dynamic are refused as well.
+	switch value.Type {
+	case VMTypeDynamic, VMTypeArrayDynamic, VMTypeStruct, VMTypeArrayStruct:
+		return VMDynamicVariable{}, fmt.Errorf("metadata field %q cannot hold a Dynamic value of type %s", name, typeName)
+	}
+	stored, err := coerceMetadataValue(name, value.Type, value.Value)
+	if err != nil {
+		return VMDynamicVariable{}, err
+	}
+	return NewVMDynamicVariable(value.Type, stored), nil
 }
 
 func findMetadataField(fields []MetadataField, name string) (MetadataField, bool, error) {
