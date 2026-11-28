@@ -232,8 +232,11 @@ func (s *VMDynamicStruct) WriteWithSchema(schema *VMStructSchema, w *Writer) boo
 		fieldSchema := schema.Fields[i]
 		field := s.Get(fieldSchema.Name.String())
 		if field == nil {
+			// A missing field is written as the default value of its type. So the bytes still hold one
+			// value for each field of the schema. WriteWithSchema returns false, as the chain's writer does.
 			defaultValue := NewVMDynamicVariable(fieldSchema.Schema.Type, nil)
-			ok = defaultValue.writeStatic(fieldSchema.Schema.Type, fieldSchema.Schema.StructDef, w) && ok
+			defaultValue.writeStatic(fieldSchema.Schema.Type, fieldSchema.Schema.StructDef, w)
+			ok = false
 			continue
 		}
 		if field.writeStatic(fieldSchema.Schema.Type, fieldSchema.Schema.StructDef, w) {
@@ -333,8 +336,12 @@ func (v *VMDynamicVariable) ReadWithSchema(schema *VMVariableSchema, r *Reader) 
 
 func (v *VMDynamicVariable) writeStatic(vmType VMType, schema *VMStructSchema, w *Writer) bool {
 	if v.Type != vmType {
+		// If the value has another type, the default value of the schema type is written in its place.
+		// So the bytes still hold one value for each field of the schema. writeStatic returns false, as
+		// the chain's writer does.
 		defaultValue := NewVMDynamicVariable(vmType, nil)
-		return defaultValue.writeStatic(vmType, schema, w)
+		defaultValue.writeStatic(vmType, schema, w)
+		return false
 	}
 
 	if vmType == VMTypeDynamic {

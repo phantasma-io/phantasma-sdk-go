@@ -67,6 +67,41 @@ func TestStructFieldsAreWrittenAndReadBackByTheirOwnSchemas(t *testing.T) {
 	}
 }
 
+// WriteWithSchema writes a missing field and a field with a value of another type as the default value
+// of the field's type. In both cases it must return false, as the chain's writer does. For a complete
+// struct it must return true.
+func TestWriteWithSchemaReportsAMissingOrMistypedField(t *testing.T) {
+	schema := VMStructSchema{Fields: []VMNamedVariableSchema{
+		MustVMNamedVariableSchema("class", VMTypeString),
+		MustVMNamedVariableSchema("level", VMTypeInt32),
+	}}
+	write := func(fields ...VMNamedDynamicVariable) (bool, string) {
+		w := NewWriter()
+		structure := VMDynamicStruct{Fields: fields}
+		ok := structure.WriteWithSchema(&schema, w)
+		return ok, hexString(w.Bytes())
+	}
+
+	ok, data := write(MustVMNamedDynamicVariable("level", VMTypeInt32, int32(3)))
+	if ok || data != stringZHex("")+"03000000" {
+		t.Fatalf("a struct without class: reported %v, wrote %s", ok, data)
+	}
+	ok, data = write(
+		MustVMNamedDynamicVariable("class", VMTypeString, "mage"),
+		MustVMNamedDynamicVariable("level", VMTypeString, "3"),
+	)
+	if ok || data != stringZHex("mage")+"00000000" {
+		t.Fatalf("a struct with level as a String: reported %v, wrote %s", ok, data)
+	}
+	ok, data = write(
+		MustVMNamedDynamicVariable("class", VMTypeString, "mage"),
+		MustVMNamedDynamicVariable("level", VMTypeInt32, int32(3)),
+	)
+	if !ok || data != stringZHex("mage")+"03000000" {
+		t.Fatalf("a complete struct: reported %v, wrote %s", ok, data)
+	}
+}
+
 // A Dynamic field is written as its value's type byte and the value. An Array_Dynamic field is a
 // count and then each item in the same way. The TypeScript SDK writes the same bytes for this data.
 func TestDynamicFieldsAreWrittenWithTheirTypeAndReadBackAroundTheirValue(t *testing.T) {
