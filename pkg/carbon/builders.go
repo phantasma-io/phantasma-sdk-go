@@ -365,7 +365,7 @@ func appendSchemaMetadataFields(structure *VMDynamicStruct, schema VMStructSchem
 		if !ok {
 			return fmt.Errorf("metadata field %q is mandatory", fieldSchema.Name.String())
 		}
-		value, err := coerceMetadataValue(fieldSchema.Name.String(), fieldSchema.Schema.Type, field.Value)
+		value, err := coerceMetadataValue(fieldSchema.Name.String(), fieldSchema.Schema, field.Value)
 		if err != nil {
 			return err
 		}
@@ -378,13 +378,14 @@ func appendSchemaMetadataFields(structure *VMDynamicStruct, schema VMStructSchem
 	return nil
 }
 
-// coerceMetadataValue checks a metadata value against the type of its field and returns the value to
-// store. Text must not be blank or whitespace only, as in the other SDKs. Integers go through
-// coerceMetadataInteger, and so do the items of an Array_Int64 or Array_Int256. A Dynamic or
-// Array_Dynamic field takes the forms coerceMetadataDynamic and coerceMetadataDynamicArray name.
-// Other types pass through.
-func coerceMetadataValue(name string, vmType VMType, value any) (any, error) {
-	switch vmType {
+// coerceMetadataValue checks a metadata value against the schema of its field and returns the value
+// to store. Text must not be empty or only whitespace, as in the other SDKs. Integers, and the items of
+// an Array_Int64 or Array_Int256 value, are checked by coerceMetadataInteger. A Dynamic value is checked
+// by coerceMetadataDynamic, and an Array_Dynamic value by coerceMetadataDynamicArray. A Struct or
+// Array_Struct value is converted field by field by the struct schema of its field. A value of another
+// type is returned unchanged.
+func coerceMetadataValue(name string, schema VMVariableSchema, value any) (any, error) {
+	switch schema.Type {
 	case VMTypeString:
 		if value == nil {
 			return nil, fmt.Errorf("metadata field %q is mandatory", name)
@@ -419,8 +420,12 @@ func coerceMetadataValue(name string, vmType VMType, value any) (any, error) {
 		return coerceMetadataDynamic(name, value)
 	case VMTypeArrayDynamic:
 		return coerceMetadataDynamicArray(name, value)
+	case VMTypeStruct:
+		return coerceMetadataStruct(name, schema.StructDef, value)
+	case VMTypeArrayStruct:
+		return coerceMetadataStructArray(name, schema.StructDef, value)
 	default:
-		return coerceMetadataInteger(name, vmType, value)
+		return coerceMetadataInteger(name, schema.Type, value)
 	}
 }
 
@@ -629,7 +634,7 @@ func metadataDynamicVariable(name string, value MetadataDynamicValue) (VMDynamic
 	case VMTypeDynamic, VMTypeArrayDynamic, VMTypeStruct, VMTypeArrayStruct:
 		return VMDynamicVariable{}, fmt.Errorf("metadata field %q cannot hold a Dynamic value of type %s", name, typeName)
 	}
-	stored, err := coerceMetadataValue(name, value.Type, value.Value)
+	stored, err := coerceMetadataValue(name, NewVMVariableSchema(value.Type, nil), value.Value)
 	if err != nil {
 		return VMDynamicVariable{}, err
 	}

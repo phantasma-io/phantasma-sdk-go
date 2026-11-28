@@ -283,12 +283,12 @@ field's type:
 | `Int256` | the same, or a `*big.Int`, a `big.Int` or a `carbon.IntX` |
 | `Bytes` | a `[]byte` |
 | `Bytes16`, `Bytes32`, `Bytes64` | a `carbon.Bytes16`, `carbon.Bytes32` or `carbon.Bytes64` |
-| `Struct` | a `carbon.VMDynamicStruct` that holds every field of the struct, each with the type of its schema |
+| `Struct` | a `carbon.VMDynamicStruct` with every field of the struct and no other; each value is checked as for a field of its type |
 | `Dynamic` | a `carbon.MetadataDynamicValue`: the type and the value |
 | `Array_Int64` | an `[]int64`, or a `[]string` or an `[]any` of values given as for `Int64` |
 | `Array_Int256` | a `[]*big.Int`, a `[]string` or an `[]any` of values given as for `Int256` |
 | `Array_Dynamic` | a `[]carbon.MetadataDynamicValue` |
-| `Array_Struct` | a `carbon.VMStructArray` |
+| `Array_Struct` | a `carbon.VMStructArray`; each struct is checked as a `Struct` value |
 | other `Array_...` types | a slice of the item type, such as `[]string`, `[]int32` or `[][]byte` |
 
 ```go
