@@ -117,6 +117,71 @@ func TestStructValuesThatDoNotMatchTheirSchemaAreRefused(t *testing.T) {
 	}
 }
 
+// A Struct value can be given as a []MetadataField, in the form of the top-level fields. An Array_Struct
+// value can be given as a [][]MetadataField. Both forms must give the same bytes as a VMDynamicStruct
+// with the same values.
+func TestStructValuesGivenAsMetadataFieldsAreWrittenAsTheSameStruct(t *testing.T) {
+	fromFields, err := BuildPhantasmaNFTRom(structValuesSchema(), []MetadataField{
+		{Name: "stats", Value: []MetadataField{
+			{Name: "class", Value: "mage"},
+			{Name: "extra", Value: MetadataDynamicValue{Type: VMTypeInt32, Value: 7}},
+			{Name: "level", Value: 3},
+			{Name: "power", Value: "9007199254740993"},
+		}},
+		{Name: "items", Value: [][]MetadataField{{{Name: "id", Value: 5}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromStruct, err := buildStructValues(statsFields("", nil), structItem(int8(5)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hexString(fromFields) != hexString(fromStruct) {
+		t.Fatalf("NFT data from metadata fields:\nwant %s\n got %s", hexString(fromStruct), hexString(fromFields))
+	}
+}
+
+// The fields of a struct value are found by name, as at the top level. So a field name in another letter
+// case must be refused with the error of the top level. A value in neither form must be refused with an
+// error that names both forms.
+func TestStructValuesGivenAsMetadataFieldsAreRefusedAsAtTheTopLevel(t *testing.T) {
+	inAnotherCase := []MetadataField{
+		{Name: "Class", Value: "mage"},
+		{Name: "extra", Value: MetadataDynamicValue{Type: VMTypeInt32, Value: 7}},
+		{Name: "level", Value: 3},
+		{Name: "power", Value: 1},
+	}
+	cases := []struct {
+		name  string
+		stats any
+		items any
+		want  string
+	}{
+		{"a field in another case", inAnotherCase, [][]MetadataField{{{Name: "id", Value: 5}}},
+			`metadata field "class" provided in incorrect case as "Class"`},
+		{"a Struct value in neither form", "mage", [][]MetadataField{{{Name: "id", Value: 5}}},
+			`metadata field "stats" must be a []MetadataField or a VMDynamicStruct`},
+		{"an Array_Struct value in neither form", statsFields("", nil), "5",
+			`metadata field "items" must be a [][]MetadataField or a VMStructArray`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			stats := c.stats
+			if fields, ok := stats.([]VMNamedDynamicVariable); ok {
+				stats = VMDynamicStruct{Fields: fields}
+			}
+			_, err := BuildPhantasmaNFTRom(structValuesSchema(), []MetadataField{
+				{Name: "stats", Value: stats},
+				{Name: "items", Value: c.items},
+			})
+			if err == nil || err.Error() != c.want {
+				t.Fatalf("want the error %q, got %v", c.want, err)
+			}
+		})
+	}
+}
+
 // A Struct field without a struct schema cannot be converted, so its value must be refused. The writer
 // would write the struct with its own field names and types. The token schema does not describe such
 // bytes, and the chain refuses them at the mint.
