@@ -134,6 +134,35 @@ func TestParseTokenSchemasJSONRefusesAMalformedField(t *testing.T) {
 	}
 }
 
+// BuildTokenSchemasFromFields must refuse the same malformed fields as the JSON reader: a Struct or
+// Array_Struct field without fields, and a field of another type with fields. Each case must fail with
+// the message of the JSON reader.
+func TestBuildTokenSchemasFromFieldsRefusesAMalformedStructField(t *testing.T) {
+	// The fields that every NFT token needs. With them, only the field under test can make the build fail.
+	standard := []FieldType{
+		{Name: "name", Type: VMTypeString},
+		{Name: "description", Type: VMTypeString},
+		{Name: "imageURL", Type: VMTypeString},
+		{Name: "infoURL", Type: VMTypeString},
+		{Name: "royalties", Type: VMTypeInt32},
+	}
+	cases := []struct {
+		field FieldType
+		want  string
+	}{
+		{FieldType{Name: "stats", Type: VMTypeStruct}, "rom.stats has the type Struct and needs at least one field"},
+		{FieldType{Name: "items", Type: VMTypeArrayStruct, Fields: []FieldType{}}, "rom.items has the type Array_Struct and needs at least one field"},
+		{FieldType{Name: "title", Type: VMTypeString, Fields: []FieldType{{Name: "level", Type: VMTypeInt32}}}, "rom.title has the type String and cannot have fields"},
+		{FieldType{Name: "outer", Type: VMTypeStruct, Fields: []FieldType{{Name: "stats", Type: VMTypeStruct}}}, "rom.outer.stats has the type Struct and needs at least one field"},
+	}
+	for _, c := range cases {
+		rom := append(append([]FieldType{}, standard...), c.field)
+		if _, err := BuildTokenSchemasFromFields(nil, rom, nil); err == nil || err.Error() != c.want {
+			t.Fatalf("%+v: got %v, want %q", c.field, err, c.want)
+		}
+	}
+}
+
 // NFT data of a struct field is written by the struct's schema from the JSON: only the values, in the
 // schema's order. The bytes are the chain layout the C# SDK pins for this data: a string is its UTF-8
 // bytes and a zero byte, an Int32 four little-endian bytes.

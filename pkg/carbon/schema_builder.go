@@ -98,15 +98,15 @@ func MustTokenSchemasFromJSON(data string) TokenSchemas {
 
 // BuildTokenSchemasFromFields builds validated token schemas from field declarations.
 func BuildTokenSchemasFromFields(seriesMetadata []FieldType, rom []FieldType, ram []FieldType) (TokenSchemas, error) {
-	seriesFields, err := fieldTypesToSchemas(append(standardSeriesFieldTypes(), seriesMetadata...))
+	seriesFields, err := fieldTypesToSchemas(append(standardSeriesFieldTypes(), seriesMetadata...), "seriesMetadata")
 	if err != nil {
 		return TokenSchemas{}, err
 	}
-	romFields, err := fieldTypesToSchemas(append(standardNFTFieldTypes(), rom...))
+	romFields, err := fieldTypesToSchemas(append(standardNFTFieldTypes(), rom...), "rom")
 	if err != nil {
 		return TokenSchemas{}, err
 	}
-	ramFields, err := fieldTypesToSchemas(ram)
+	ramFields, err := fieldTypesToSchemas(ram, "ram")
 	if err != nil {
 		return TokenSchemas{}, err
 	}
@@ -241,22 +241,38 @@ func parseTokenSchemaField(data []byte, path string) (FieldType, error) {
 	return FieldType{Name: name, Type: vmType, Fields: fields}, nil
 }
 
-func fieldTypesToSchemas(fields []FieldType) ([]VMNamedVariableSchema, error) {
+// fieldTypesToSchemas returns the schemas of fields. path is used in the error messages. It is the key
+// of the field list, followed by the names of the struct fields that contain these fields, for example
+// rom.stats.
+func fieldTypesToSchemas(fields []FieldType, path string) ([]VMNamedVariableSchema, error) {
 	out := make([]VMNamedVariableSchema, len(fields))
 	for i, field := range fields {
 		schema, err := NewVMNamedVariableSchema(field.Name, field.Type)
 		if err != nil {
 			return nil, err
 		}
-		// A Struct or Array_Struct field carries the schema of its struct, and the chain writes the
-		// field's values by it.
-		if len(field.Fields) > 0 {
-			structFields, err := fieldTypesToSchemas(field.Fields)
-			if err != nil {
-				return nil, err
+		fieldPath := path + "." + field.Name
+		typeName := vmTypeCanonicalNames[field.Type]
+		// The token schemas store a struct schema for each Struct and Array_Struct field. The chain reads
+		// the values of such a field by that struct schema. A field without fields would get a struct
+		// schema without fields, and the chain would read every value of it as an empty struct. So such
+		// a field is refused, as the JSON reader refuses it. A field of another type has no struct
+		// schema, so it must not have fields.
+		if field.Type != VMTypeStruct && field.Type != VMTypeArrayStruct {
+			if len(field.Fields) > 0 {
+				return nil, fmt.Errorf("%s has the type %s and cannot have fields", fieldPath, typeName)
 			}
-			schema.Schema.StructDef = &VMStructSchema{Fields: structFields, Flags: VMStructFlagsNone}
+			out[i] = schema
+			continue
 		}
+		if len(field.Fields) == 0 {
+			return nil, fmt.Errorf("%s has the type %s and needs at least one field", fieldPath, typeName)
+		}
+		structFields, err := fieldTypesToSchemas(field.Fields, fieldPath)
+		if err != nil {
+			return nil, err
+		}
+		schema.Schema.StructDef = &VMStructSchema{Fields: structFields, Flags: VMStructFlagsNone}
 		out[i] = schema
 	}
 	return out, nil
