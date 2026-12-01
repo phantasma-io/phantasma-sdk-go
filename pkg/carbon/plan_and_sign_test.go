@@ -79,7 +79,12 @@ func TestBuildSeriesAndPhantasmaMintTxAndSignPlanTheirCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	facts := PlanAndSignOptions{FeePlanOptions: FeePlanOptions{UniqueSeries: true, SupplyRowExists: true}}
+	// The two signed mints below are compared byte for byte. A builder that gets no expiry takes one
+	// from the clock, so both get the same fixed expiry.
+	facts := PlanAndSignOptions{
+		FeePlanOptions: FeePlanOptions{UniqueSeries: true, SupplyRowExists: true},
+		TxLimits:       TxLimits{Expiry: 1_787_000_000_000},
+	}
 	mintSigned, err := BuildMintPhantasmaNonFungibleSingleTxAndSign(9, big.NewInt(7), payerKeys, owner, rom, nil, &config, facts)
 	if err != nil {
 		t.Fatal(err)
