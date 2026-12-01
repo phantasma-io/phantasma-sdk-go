@@ -168,8 +168,10 @@ func parseTokenSchemaFieldArray(raw map[string]json.RawMessage, key string) ([]F
 	if !ok {
 		return nil, fmt.Errorf("%s must be an array", key)
 	}
+	// JSON null reads into a slice without an error, so it is refused before it can pass for an empty
+	// list.
 	var items []json.RawMessage
-	if err := json.Unmarshal(body, &items); err != nil {
+	if string(body) == "null" || json.Unmarshal(body, &items) != nil {
 		return nil, fmt.Errorf("%s must be an array", key)
 	}
 	return parseTokenSchemaFields(items, key)

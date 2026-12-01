@@ -134,6 +134,26 @@ func TestParseTokenSchemasJSONRefusesAMalformedField(t *testing.T) {
 	}
 }
 
+// Each of the three lists must be a JSON array, as in the other SDKs. JSON null reads into a Go slice
+// without an error, so it is checked as well.
+func TestParseTokenSchemasJSONRefusesAListThatIsNotAnArray(t *testing.T) {
+	cases := []struct {
+		json string
+		want string
+	}{
+		{`{"seriesMetadata": null, "rom": [], "ram": []}`, "seriesMetadata must be an array"},
+		{`{"seriesMetadata": [], "rom": null, "ram": []}`, "rom must be an array"},
+		{`{"seriesMetadata": [], "rom": [], "ram": null}`, "ram must be an array"},
+		{`{"seriesMetadata": [], "rom": {}, "ram": []}`, "rom must be an array"},
+		{`{"seriesMetadata": [], "ram": []}`, "rom must be an array"},
+	}
+	for _, c := range cases {
+		if _, err := ParseTokenSchemasJSON(c.json); err == nil || err.Error() != c.want {
+			t.Fatalf("%s: got %v, want %q", c.json, err, c.want)
+		}
+	}
+}
+
 // BuildTokenSchemasFromFields must refuse the same malformed fields as the JSON reader: a Struct or
 // Array_Struct field without fields, and a field of another type with fields. Each case must fail with
 // the message of the JSON reader.
