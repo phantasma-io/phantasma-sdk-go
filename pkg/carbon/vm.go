@@ -82,6 +82,15 @@ func (s *VMVariableSchema) ReadCarbon(r *Reader) {
 	if s.Type == VMTypeStruct || s.Type == VMTypeArrayStruct {
 		s.StructDef = &VMStructSchema{}
 		s.StructDef.ReadCarbon(r)
+		// The struct schema of a Struct or Array_Struct type must have at least one field, as the chain
+		// requires. A struct read by a struct schema without fields and without DynamicExtras takes no
+		// input bytes. An Array_Struct of such structs could then ask for memory for many structs, and
+		// its input would hold only their count. A struct schema with DynamicExtras and no fields is
+		// refused too.
+		if len(s.StructDef.Fields) == 0 {
+			name, _ := VMTypeName(s.Type)
+			panic(fmt.Sprintf("%s needs at least one field in its struct schema", name))
+		}
 	} else {
 		s.StructDef = nil
 	}

@@ -159,3 +159,52 @@ func TestADynamicValueReadsBackAroundItsValueAndWritesBackUnchanged(t *testing.T
 	}
 	assertSerializedHex(t, data, &read)
 }
+
+// A struct schema that is read must not hold a Struct or Array_Struct field whose struct schema has no
+// fields, at any depth and also with DynamicExtras, as the chain requires. A field whose struct schema
+// has fields reads, and so does a struct schema without fields that is not a field.
+func TestReadingAStructSchemaRefusesAStructFieldWithoutFields(t *testing.T) {
+	noFields := VMStructSchema{}
+	extrasOnly := VMStructSchema{Flags: VMStructFlagsDynamicExtras}
+	withID := VMStructSchema{Fields: []VMNamedVariableSchema{MustVMNamedVariableSchema("id", VMTypeInt64)}}
+	holding := func(vmType VMType, structDef VMStructSchema) VMStructSchema {
+		return VMStructSchema{Fields: []VMNamedVariableSchema{
+			{Name: MustSmallString("s"), Schema: NewVMVariableSchema(vmType, &structDef)},
+		}}
+	}
+
+	refused := []struct {
+		name   string
+		schema VMStructSchema
+		want   string
+	}{
+		{"a Struct field without fields", holding(VMTypeStruct, noFields), "Struct needs at least one field in its struct schema"},
+		{"an Array_Struct field without fields", holding(VMTypeArrayStruct, noFields), "Array_Struct needs at least one field in its struct schema"},
+		{"a Struct field with only extra fields", holding(VMTypeStruct, extrasOnly), "Struct needs at least one field in its struct schema"},
+		{"an Array_Struct field with only extra fields", holding(VMTypeArrayStruct, extrasOnly), "Array_Struct needs at least one field in its struct schema"},
+		{"an Array_Struct field without fields inside a Struct field", holding(VMTypeStruct, holding(VMTypeArrayStruct, noFields)), "Array_Struct needs at least one field in its struct schema"},
+	}
+	// The whole message is compared, so "Struct" does not match "Array_Struct".
+	for _, c := range refused {
+		want := "carbon deserialization failed: " + c.want
+		if _, err := Deserialize(Serialize(&c.schema), &VMStructSchema{}); err == nil || err.Error() != want {
+			t.Errorf("%s: want the error %q, got %v", c.name, want, err)
+		}
+	}
+
+	read := []struct {
+		name   string
+		schema VMStructSchema
+	}{
+		{"a Struct field with fields", holding(VMTypeStruct, withID)},
+		{"an Array_Struct field with fields", holding(VMTypeArrayStruct, withID)},
+		{"a struct schema without fields", noFields},
+		{"a struct schema with only extra fields", extrasOnly},
+	}
+	for _, c := range read {
+		got, err := Deserialize(Serialize(&c.schema), &VMStructSchema{})
+		if err != nil || len(got.Fields) != len(c.schema.Fields) {
+			t.Errorf("%s: read as %+v, %v", c.name, got, err)
+		}
+	}
+}
