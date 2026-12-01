@@ -87,7 +87,7 @@ func TestPlanFeesOverEveryTransactionType(t *testing.T) {
 			t.Fatalf("%s is in the table twice", c.txType)
 		}
 		seen[c.txType] = true
-		// The row must plan the type it declares, or the exhaustiveness check above means nothing.
+		// The row must plan the type it declares, or the exhaustiveness check below means nothing.
 		if c.msg.Type != c.txType {
 			t.Fatalf("%s row carries a %s message", c.txType, c.msg.Type)
 		}
@@ -116,11 +116,26 @@ func TestPlanFeesOverEveryTransactionType(t *testing.T) {
 			}
 		}
 	}
-	for txType := TxTypeCall; txType <= TxTypePhantasmaRaw; txType++ {
-		if !seen[txType] {
+	// The type is one byte on the wire, so the loop walks all 256 values, and every type the SDK
+	// reads needs a row. So a new type cannot be added without one.
+	for raw := 0; raw <= 0xFF; raw++ {
+		txType := TxType(raw)
+		if readsTxType(txType) && !seen[txType] {
 			t.Fatalf("%s has no row: state what the planner makes of it", txType)
 		}
 	}
+}
+
+// readsTxType reports whether the SDK reads a message of this type. newPayloadForType has a payload
+// for each such type and panics for any other.
+func readsTxType(txType TxType) (reads bool) {
+	defer func() {
+		if recover() != nil {
+			reads = false
+		}
+	}()
+	newPayloadForType(txType)
+	return true
 }
 
 // methodCase is one row of a module-method table: the method, the arguments a caller would send,
@@ -159,12 +174,19 @@ func tokenMethodCases(t *testing.T) []methodCase {
 	// Every other method of the module is budgeted. TokenMethodMintNonFungible is among them on
 	// purpose: the chain refuses an explicit NFT mint where governance has not allowed
 	// caller-supplied ROM ids, whichever way it arrives, so there is nothing to price.
+	return withBudgetedRest(named)
+}
+
+// withBudgetedRest adds a row planned as the script budget for every method id up to 0xFF that the
+// named rows leave out. Method ids count up from 0, so the ids are walked far past the last method
+// of a module: a method that gets a model and no row here plans as that model and fails.
+func withBudgetedRest(named []methodCase) []methodCase {
 	byMethod := map[uint32]bool{}
 	for _, c := range named {
 		byMethod[c.method] = true
 	}
 	cases := named
-	for method := uint32(TokenMethodTransferFungible); method <= uint32(TokenMethodMintPhantasmaNonFungible); method++ {
+	for method := uint32(0); method <= 0xFF; method++ {
 		if !byMethod[method] {
 			cases = append(cases, methodCase{method, probeArgs, NativeFeeScript})
 		}
@@ -176,9 +198,9 @@ func seriesInfoForCoverage() SeriesInfo {
 	return SeriesInfo{MaxMint: 1, MaxSupply: 10, Metadata: []byte{}}
 }
 
-// TestPlanFeesOverEveryTokenContractMethod names every method of the token module and what the
-// planner makes of a call to it, and asserts the table is exhaustive over the enum. A method that
-// grows a model, or loses one, fails here.
+// TestPlanFeesOverEveryTokenContractMethod plans a call for each row of the token-module table, which
+// holds every method id up to 0xFF, and compares the plan with the row. A method that grows a model,
+// or loses one, fails here.
 func TestPlanFeesOverEveryTokenContractMethod(t *testing.T) {
 	config := feeV2Config()
 	payer, _ := planTestKeys(t)
@@ -198,11 +220,6 @@ func TestPlanFeesOverEveryTokenContractMethod(t *testing.T) {
 			t.Fatalf("token method %d planned %s, want %s", c.method, got.Kinds[0], c.kind)
 		}
 	}
-	for method := uint32(TokenMethodTransferFungible); method <= uint32(TokenMethodMintPhantasmaNonFungible); method++ {
-		if !seen[method] {
-			t.Fatalf("token method %d has no row: state what the planner makes of it", method)
-		}
-	}
 }
 
 // TestPlanFeesOverEveryGovernanceContractMethod does the same for the governance module, and adds a
@@ -211,13 +228,11 @@ func TestPlanFeesOverEveryGovernanceContractMethod(t *testing.T) {
 	config := feeV2Config()
 	payer, _ := planTestKeys(t)
 	gasFrom := MustBytes32FromPublicKey(payer.PublicKey())
-	cases := []methodCase{
+	cases := withBudgetedRest([]methodCase{
 		{uint32(GovernanceMethodRegisterName), Serialize(&RegisterNameArgs{Address: gasFrom, Name: MustSmallString("probe")}), NativeFeeRegisterName},
 		{uint32(GovernanceMethodSetGasConfig), probeArgs, NativeFeeScript},
-	}
-	seen := map[uint32]bool{}
+	})
 	for _, c := range cases {
-		seen[c.method] = true
 		msg := planTx(TxTypeCall, gasFrom, &TxMsgCall{ModuleID: uint32(ModuleIDGovernance), MethodID: c.method, Args: c.args})
 		got, err := PlanFees(msg, &config, FeePlanOptions{WitnessCount: 1})
 		if err != nil {
@@ -225,11 +240,6 @@ func TestPlanFeesOverEveryGovernanceContractMethod(t *testing.T) {
 		}
 		if onlyKind(t, got) != c.kind {
 			t.Fatalf("governance method %d planned %s, want %s", c.method, got.Kinds[0], c.kind)
-		}
-	}
-	for _, method := range []GovernanceContractMethod{GovernanceMethodRegisterName, GovernanceMethodSetGasConfig} {
-		if !seen[uint32(method)] {
-			t.Fatalf("governance method %d has no row", method)
 		}
 	}
 	// A module the planner does not dispatch on at all takes the script budget.
